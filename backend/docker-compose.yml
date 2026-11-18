@@ -1,0 +1,21 @@
+services:
+  db:
+    image: pgvector/pgvector:pg18-trixie
+    container_name: pdf-chat-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: kundan123
+      POSTGRES_DB: pdf_chat
+    ports:
+      - "5433:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U kundan -d pdf_chat"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  postgres_data:

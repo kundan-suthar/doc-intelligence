@@ -1,11 +1,9 @@
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
-from pwdlib import PasswordHash
 
 from app.features.auth import repository
 from app.features.auth.models import User
-
-password_hasher = PasswordHash.recommended()
+from app.core.security import hash_password
 
 
 class EmailAlreadyExistsError(Exception):
@@ -27,7 +25,7 @@ async def register_user(
         user = await repository.create(
             session,
             email=normalized_email,
-            hashed_password=password_hasher.hash(password),
+            hashed_password=hash_password(password),
         )
         await session.commit()
     except IntegrityError as error:

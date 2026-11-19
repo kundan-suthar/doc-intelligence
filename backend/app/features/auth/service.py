@@ -3,11 +3,35 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.features.auth import repository
 from app.features.auth.models import User
-from app.core.security import hash_password
+from app.core.security import hash_password, verify_password
+
+_DUMMY_PASSWORD_HASH = hash_password("invalid-login-placeholder")
 
 
 class EmailAlreadyExistsError(Exception):
     """Raised when registration uses an email already in the database."""
+
+
+class InvalidCredentialsError(Exception):
+    """Raised when login credentials are invalid or the account is inactive."""
+
+
+async def authenticate_user(
+    session: AsyncSession,
+    *,
+    email: str,
+    password: str,
+) -> User:
+    """Return an active user after verifying credentials."""
+    normalized_email = email.strip().lower()
+    user = await repository.get_by_email(session, normalized_email)
+    hashed_password = user.hashed_password if user is not None else _DUMMY_PASSWORD_HASH
+    password_matches = verify_password(password, hashed_password)
+
+    if user is None or not password_matches or not user.is_active:
+        raise InvalidCredentialsError
+
+    return user
 
 
 async def register_user(

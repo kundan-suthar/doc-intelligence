@@ -2,16 +2,8 @@ from collections.abc import AsyncIterator
 
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker
 from sqlalchemy.ext.asyncio import AsyncSession
-from pydantic_settings import BaseSettings, SettingsConfigDict
 
-
-class Settings(BaseSettings):
-    DATABASE_URL: str
-
-    model_config = SettingsConfigDict(env_file=".env")
-
-
-settings = Settings()
+from app.core.config import Settings, settings
 
 
 engine = create_async_engine(

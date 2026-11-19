@@ -1,5 +1,6 @@
 import uuid
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
@@ -21,3 +22,10 @@ class UserRead(BaseModel):
     is_active: bool
     created_at: datetime
     updated_at: datetime
+
+
+class Token(BaseModel):
+    """OAuth2 bearer access token response."""
+
+    access_token: str
+    token_type: Literal["bearer"] = "bearer"

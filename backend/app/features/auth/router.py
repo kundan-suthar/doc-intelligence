@@ -5,10 +5,21 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.security import create_access_token
 from app.database import get_session
 from app.features.auth import service
+from app.features.auth.dependencies import get_current_user
+from app.features.auth.models import User
 from app.features.auth.schemas import Token, UserCreate, UserRead
 from app.features.auth.service import EmailAlreadyExistsError, InvalidCredentialsError
 
 router = APIRouter(prefix="/auth", tags=["auth"])
+users_router = APIRouter(prefix="/users", tags=["users"])
+
+
+@users_router.get("/me", response_model=UserRead)
+async def read_current_user(
+    user: User = Depends(get_current_user),
+) -> UserRead:
+    """Return the authenticated user's public profile."""
+    return UserRead.model_validate(user)
 
 
 @router.post("/login", response_model=Token)

@@ -1,5 +1,6 @@
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from uuid import UUID
 
 from app.features.auth import repository
 from app.features.auth.models import User
@@ -14,6 +15,11 @@ class EmailAlreadyExistsError(Exception):
 
 class InvalidCredentialsError(Exception):
     """Raised when login credentials are invalid or the account is inactive."""
+
+
+async def get_user_by_id(session: AsyncSession, user_id: UUID) -> User | None:
+    """Return a user by ID, if present."""
+    return await repository.get_by_id(session, user_id)
 
 
 async def authenticate_user(

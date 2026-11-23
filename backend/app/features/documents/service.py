@@ -1,0 +1,173 @@
+from fastapi import HTTPException, UploadFile, Depends
+from app.features.auth.models import User
+from app.features.documents.storage import S3Storage
+from app.database import settings
+
+from io import BytesIO
+from pypdf import PdfReader
+from pypdf.errors import PdfReadError
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.features.documents.repository import create, get_doc_by_id, get_all_doc, delete_document
+import uuid 
+import hashlib
+import logging
+logger = logging.getLogger(__name__)
+
+class FileDoesNotBelong(Exception):
+    """Raised when document dont belong to current User"""
+
+class FileDoesNotExist(Exception):
+    """Raised when document dont belong to current User"""
+
+PDF_MAGIC = b"%PDF-"
+
+s3 = S3Storage(
+    bucket=settings.S3_BUCKET_NAME,
+    region=settings.S3_REGION,
+    access_key=settings.S3_ACCESS_KEY,
+    secret_key=settings.S3_SECRET_KEY,
+)
+
+async def calculate_file_hash(file:bytes) -> str:
+    content = file
+    sha256_hash = hashlib.sha256(content).hexdigest()
+    return sha256_hash
+
+def validate_pdf(file_data: bytes) -> int:
+    try:
+        reader = PdfReader(BytesIO(file_data), strict=True)
+        page_count = len(reader.pages)
+    except PdfReadError as error:
+        raise ValueError("Invalid or corrupted PDF") from error
+
+    if page_count == 0:
+        raise ValueError("PDF contains no pages")
+
+    if reader.is_encrypted:
+        raise ValueError("Encrypted PDFs are not supported")
+
+    return page_count
+
+async def read_validated_pdf(file: UploadFile, max_bytes: int) -> bytes:
+    data = await file.read(max_bytes + 1)   # read one byte past the limit
+    print(len(data))
+    if not data:
+        raise HTTPException(400, "Empty file")
+    if len(data) > max_bytes:
+        raise HTTPException(413, "File too large")
+    
+    if not data.startswith(PDF_MAGIC):
+        raise HTTPException(415, "Only PDF files are allowed")
+    return data
+
+async def _delete_quietly(key: str) -> None:
+    """Best-effort compensating action. Must never mask the original error."""
+    try:
+        await s3.delete(key)
+    except Exception:
+        logger.exception("Failed to clean up orphaned S3 object", extra={"key": key})
+        
+
+async def upload_pdf(
+        file:bytes,  
+        user:User, 
+        session: AsyncSession,
+        filename: str, 
+        mime_type: str,
+        file_size:int
+        ) -> str:
+    print("user data :-----",user.id)
+    key =  s3.build_key(user.id)
+    sha_file = await calculate_file_hash(file=file)
+    upload_attempted = False
+    try:
+        page_count = validate_pdf(file)
+        doc = await create(
+            session=session, 
+            user_id=user.id, 
+            filename=filename,
+            storage_key=key,
+            mime_type=mime_type,
+            file_size=file_size,
+            sha256=sha_file,
+            page_count=page_count,
+            status="uploaded"
+            )
+        upload_attempted = True
+        await s3.upload(key, file, 'application/pdf')
+        await session.flush()
+        await session.refresh(doc)
+        await session.commit()
+        return doc
+    except Exception:
+        logger.exception("Document upload failed", extra={"key": key})
+        await session.rollback()          
+        if upload_attempted:
+            await _delete_quietly(key)  
+        raise Exception(500, "failed to upload document")
+
+
+
+async def get_pdf(
+    session: AsyncSession,
+    document_id: uuid.UUID,
+    user_id: uuid.UUID,
+) -> str:
+
+    doc = await get_doc_by_id(session=session,docid=document_id)
+    
+    if doc is None:
+        raise FileDoesNotExist("Document not found")
+   
+    if doc.user_id != user_id:
+        raise FileDoesNotBelong("Document does not belong to this user")
+
+    return await s3.get_doc_url(doc.storage_key)
+
+
+
+
+async def get_all_pdf(
+    session: AsyncSession,
+    user_id: uuid.UUID,
+) -> list[dict[str, uuid.UUID | str]]:
+    docs = await get_all_doc(session=session, user_id=user_id)
+    files: list[dict[str, uuid.UUID | str]] = []
+    for doc in docs:
+        file_url = await s3.get_doc_url(doc.storage_key)
+        files.append({"id": doc.id, "pdf_url": file_url})
+    return files
+
+async def delete_document_by_id(
+    session: AsyncSession,
+    user_id: uuid.UUID,
+    document_id: uuid.UUID,
+) -> None:
+
+    doc = await get_doc_by_id(session=session,docid=document_id)
+   
+    if doc is None:
+        raise FileDoesNotExist("Document not found")
+
+    if doc.user_id != user_id:
+        raise FileDoesNotBelong("Document does not belong to this user")
+
+        
+    try:
+
+        await s3.delete(doc.storage_key)
+        deleted = await delete_document(
+            session=session,
+            doc_id=document_id,
+            user_id=user_id,
+        )
+        if not deleted:
+            raise FileDoesNotExist("Document not found")
+
+        await session.commit()
+    except Exception:
+        logger.exception("Document deletion failed", extra={"key": doc.storage_key})
+        await session.rollback()
+        raise

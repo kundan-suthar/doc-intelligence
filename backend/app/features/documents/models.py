@@ -6,16 +6,25 @@ from sqlalchemy import (
     BigInteger,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
     Uuid,
     func,
+    text,
 )
 
 class Document(Base):
     __tablename__ = "documents"
-
+    __table_args__ = (
+        Index(
+            "uq_user_content_available",
+            "user_id", "sha256",
+            unique=True,
+            postgresql_where=text("status IN ('pending_upload', 'available')"),
+        ),
+    )
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
     user_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("users.id", ondelete="CASCADE"), nullable=False

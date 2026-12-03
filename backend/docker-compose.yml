@@ -4,7 +4,7 @@ services:
     container_name: pdf-chat-db
     restart: unless-stopped
     environment:
-      POSTGRES_USER: postgres
+      POSTGRES_USER: kundan
       POSTGRES_PASSWORD: kundan123
       POSTGRES_DB: pdf_chat
     ports:
@@ -16,6 +16,20 @@ services:
       interval: 5s
       timeout: 5s
       retries: 5
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
 
+  celery-worker:
+    build: .
+    command: celery -A app.celery_app worker --loglevel=info
+    depends_on:
+      redis:
+        condition: service_healthy
+      db:
+        condition: service_healthy
 volumes:
   postgres_data:

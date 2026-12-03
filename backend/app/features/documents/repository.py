@@ -30,6 +30,22 @@ async def create(
     session.add(doc)
     return doc
 
+ACTIVE_STATUSES = ("pending_upload", "available")
+
+async def get_existing_document(
+    session: AsyncSession, 
+    # user_id: UUID, 
+    sha256: str
+) -> Document | None:
+    stmt = select(Document).where(
+        # Document.user_id == user_id,
+        Document.sha256 == sha256,
+        Document.status.in_(ACTIVE_STATUSES),
+    )
+    return (await session.execute(stmt)).scalar_one_or_none()
+    
+
+
     
 async def get_doc_by_id(
     session: AsyncSession,

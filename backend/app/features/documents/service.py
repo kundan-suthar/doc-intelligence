@@ -9,7 +9,7 @@ from pypdf.errors import PdfReadError
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.features.documents.repository import create, get_doc_by_id, get_all_doc, delete_document
+from app.features.documents.repository import create, get_doc_by_id, get_all_doc, delete_document, get_existing_document
 import uuid 
 import hashlib
 import logging
@@ -19,6 +19,9 @@ class FileDoesNotBelong(Exception):
     """Raised when document dont belong to current User"""
 
 class FileDoesNotExist(Exception):
+    """Raised when document dont belong to current User"""
+
+class FileAlreadyExists(Exception):
     """Raised when document dont belong to current User"""
 
 PDF_MAGIC = b"%PDF-"
@@ -81,32 +84,41 @@ async def upload_pdf(
     print("user data :-----",user.id)
     key =  s3.build_key(user.id)
     sha_file = await calculate_file_hash(file=file)
+    existing_document = await get_existing_document(session=session,sha256=sha_file)
+    if existing_document:
+        raise FileAlreadyExists("this file already exists in knowledge base.")
     upload_attempted = False
+    page_count = validate_pdf(file)
+    doc = await create(
+                session=session, 
+                user_id=user.id, 
+                filename=filename,
+                storage_key=key,
+                mime_type=mime_type,
+                file_size=file_size,
+                sha256=sha_file,
+                page_count=page_count,
+                status="pending_upload"
+                )
+    await session.commit()
+    
     try:
-        page_count = validate_pdf(file)
-        doc = await create(
-            session=session, 
-            user_id=user.id, 
-            filename=filename,
-            storage_key=key,
-            mime_type=mime_type,
-            file_size=file_size,
-            sha256=sha_file,
-            page_count=page_count,
-            status="uploaded"
-            )
         upload_attempted = True
         await s3.upload(key, file, 'application/pdf')
-        await session.flush()
-        await session.refresh(doc)
+        
+    except Exception as e:
+        doc.status = "failed"
+        doc.error_message = str(e)[:500]
         await session.commit()
-        return doc
-    except Exception:
         logger.exception("Document upload failed", extra={"key": key})
         await session.rollback()          
         if upload_attempted:
             await _delete_quietly(key)  
         raise Exception(500, "failed to upload document")
+    await session.flush()
+    await session.refresh(doc)
+    await session.commit()
+    return doc
 
 
 

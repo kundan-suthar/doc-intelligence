@@ -6,7 +6,8 @@ from app.features.documents.service import (
     get_all_pdf, 
     delete_document_by_id,
     FileDoesNotBelong,
-    FileDoesNotExist
+    FileDoesNotExist,
+    FileAlreadyExists
 )
 from app.database import settings
 from app.database import get_session
@@ -24,10 +25,16 @@ router = APIRouter(prefix="/documents", tags=["documents"])
 @router.post("/", status_code=201)
 async def upload_doc(user: User = Depends(get_current_user),  session:AsyncSession=Depends(get_session), file: UploadFile = File(...)):
     """upload the document to s3 bucket"""
-    file_data = await read_validated_pdf(file, settings.MAX_UPLOAD_SIZE_MB * 1024 * 1024)
-    res = await upload_pdf(file=file_data, user=user, session=session, filename=file.filename,mime_type=file.content_type, file_size=file.size )
-    return {"filename":file.filename, "content_type":file.content_type}
+    try:
 
+        file_data = await read_validated_pdf(file, settings.MAX_UPLOAD_SIZE_MB * 1024 * 1024)
+        res = await upload_pdf(file=file_data, user=user, session=session, filename=file.filename,mime_type=file.content_type, file_size=file.size )
+        return {"filename":file.filename, "content_type":file.content_type}
+    except FileAlreadyExists as exc:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=str(exc),
+            ) from exc
 @router.get("/all")
 async def get_all_documents(
     session:AsyncSession=Depends(get_session),

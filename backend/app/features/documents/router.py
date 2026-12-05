@@ -35,6 +35,8 @@ async def upload_doc(user: User = Depends(get_current_user),  session:AsyncSessi
                 status_code=status.HTTP_409_CONFLICT,
                 detail=str(exc),
             ) from exc
+
+    
 @router.get("/all")
 async def get_all_documents(
     session:AsyncSession=Depends(get_session),

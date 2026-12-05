@@ -1,5 +1,5 @@
 from sqlalchemy.ext.asyncio import AsyncSession
-from app.features.documents.models import Document
+from app.features.documents.models import Document,DocumentChunk
 from uuid import UUID
 from sqlalchemy import select , delete
 
@@ -49,9 +49,9 @@ async def get_existing_document(
     
 async def get_doc_by_id(
     session: AsyncSession,
-    docid: UUID,
+    doc_id: UUID,
 ) -> Document | None:
-    return await session.get(Document, docid)
+    return await session.get(Document, doc_id)
 
 async def get_all_doc(
     session: AsyncSession,
@@ -72,3 +72,31 @@ async def delete_document(
     )
     result = await session.execute(statement)
     return result.rowcount == 1
+
+
+async def create_doc_chunk(
+    doc_id: UUID,
+    chunk_index: int,
+    page_number:int,
+    content:str,
+    embedding:list[float],
+    chunk_metadata:dict,
+    session: AsyncSession
+)-> DocumentChunk:  
+    document_chunk =  DocumentChunk(
+        document_id=doc_id,
+        chunk_index=chunk_index,
+        page_number=page_number,
+        content=content,
+        embedding=embedding,
+        chunk_metadata=chunk_metadata,
+    )
+    session.add(document_chunk)
+    return document_chunk
+
+async def delete_duplicate_chunk(doc_id:str, session:AsyncSession):
+    statement = delete(DocumentChunk).where(
+            DocumentChunk.document_id == doc_id,
+        )
+    result = await session.execute(statement)
+    return result

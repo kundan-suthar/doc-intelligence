@@ -2,7 +2,7 @@ from fastapi import HTTPException, UploadFile, Depends
 from app.features.auth.models import User
 from app.features.documents.storage import S3Storage
 from app.database import settings
-
+from app.features.documents.tasks import process_document
 from io import BytesIO
 from pypdf import PdfReader
 from pypdf.errors import PdfReadError
@@ -115,9 +115,11 @@ async def upload_pdf(
         if upload_attempted:
             await _delete_quietly(key)  
         raise Exception(500, "failed to upload document")
+    doc.status = "enqueue"
     await session.flush()
     await session.refresh(doc)
     await session.commit()
+    process_document.delay(str(doc.id))
     return doc
 
 
@@ -128,7 +130,7 @@ async def get_pdf(
     user_id: uuid.UUID,
 ) -> str:
 
-    doc = await get_doc_by_id(session=session,docid=document_id)
+    doc = await get_doc_by_id(session=session,doc_id=document_id)
     
     if doc is None:
         raise FileDoesNotExist("Document not found")
@@ -158,7 +160,7 @@ async def delete_document_by_id(
     document_id: uuid.UUID,
 ) -> None:
 
-    doc = await get_doc_by_id(session=session,docid=document_id)
+    doc = await get_doc_by_id(session=session,doc_id=document_id)
    
     if doc is None:
         raise FileDoesNotExist("Document not found")

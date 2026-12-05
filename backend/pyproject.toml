@@ -19,6 +19,9 @@ dependencies = [
     "boto3>=1.44.6",
     "pypdf>=7.1.1",
     "celery[redis]>=5.7.0",
+    "langchain>=1.5.2",
+    "langchain-text-splitters>=1.2.0",
+    "langchain-aws>=1.10.0",
 ]
 
 [dependency-groups]

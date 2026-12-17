@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import async_engine_from_config
 from app.models import Base
 
 import app.features.documents.models
+import app.features.chat.model
 from alembic import context
 
 # this is the Alembic Config object, which provides

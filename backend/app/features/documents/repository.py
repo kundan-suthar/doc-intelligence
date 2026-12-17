@@ -25,7 +25,8 @@ async def create(
         file_size=file_size,
         sha256=sha256,
         page_count=page_count,
-        status=status
+        status=status,
+        synopsis=""
     )
     session.add(doc)
     return doc

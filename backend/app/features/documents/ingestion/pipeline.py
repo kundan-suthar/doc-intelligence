@@ -7,13 +7,13 @@ from app.core.worker_database import WorkerSessionLocal
 from app.features.documents.ingestion.chunking import create_chunks
 from app.features.documents.ingestion.embeddings import embeddings
 from app.features.documents.ingestion.pdf import extract_pages
+from app.features.documents.ingestion.document_summaries import generate_synopsis_and_faqs
 from app.features.documents.repository import (
     create_doc_chunk,
     delete_duplicate_chunk,
     get_doc_by_id,
 )
 from app.features.documents.storage import s3
-
 
 async def process_document_workflow(doc_id: str):
     document_id = UUID(doc_id)
@@ -22,16 +22,17 @@ async def process_document_workflow(doc_id: str):
             doc = await get_doc_by_id(session=session, doc_id=document_id)
             if doc is None:
                 raise ValueError(f"Document not found: {doc_id}")
-            print(" printintg from the task.............")
-            print(doc.storage_key)
             pdf_bytes = await s3.get(doc.storage_key)
-            page_list = await asyncio.to_thread(extract_pages, pdf_bytes, doc_id)
+            data = await generate_synopsis_and_faqs(pdf_bytes)
+            page_list = await asyncio.to_thread(extract_pages, pdf_bytes)
             chunked_text = await asyncio.to_thread(create_chunks, page_list)
             texts = [chunk.page_content for chunk in chunked_text]
             vectors = await embeddings.aembed_documents(texts)
 
             doc.status = "processing"
             doc.error_message = None
+            doc.synopsis = data["synopsis"]
+            doc.faqs = data["faqs"]
             await session.commit()
             await delete_duplicate_chunk(doc_id=document_id, session=session)
             for index, (chunk, vector) in enumerate(zip(chunked_text, vectors)):

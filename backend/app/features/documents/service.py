@@ -47,7 +47,6 @@ def validate_pdf(file_data: bytes) -> int:
 
 async def read_validated_pdf(file: UploadFile, max_bytes: int) -> bytes:
     data = await file.read(max_bytes + 1)   # read one byte past the limit
-    print(len(data))
     if not data:
         raise HTTPException(400, "Empty file")
     if len(data) > max_bytes:
@@ -73,7 +72,6 @@ async def upload_pdf(
         mime_type: str,
         file_size:int
         ) -> str:
-    print("user data :-----",user.id)
     key =  s3.build_key(user.id)
     sha_file = await calculate_file_hash(file=file)
     existing_document = await get_existing_document(session=session,sha256=sha_file)

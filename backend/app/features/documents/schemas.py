@@ -14,4 +14,23 @@ class DocumentRead(BaseModel):
     pdf_file: bytes
 
 
+class DocumentSummary(BaseModel):
+    synopsis: str = Field(
+        description="A concise 200 word summary of the document."
+    )
 
+    faqs: list[str] = Field(
+        description="Three important questions based on the document."
+    )
+
+class DocumentStatus(BaseModel):
+    status:str = Field(
+        description="status for particular document entry"
+    )
+    synopsis: str = Field(
+        description="A concise 200 word summary of the document."
+    )
+
+    faqs: list[str] = Field(
+        description="Three important questions based on the document."
+    )

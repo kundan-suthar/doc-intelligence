@@ -9,6 +9,7 @@ from app.features.documents.service import (
     FileDoesNotExist,
     FileAlreadyExists
 )
+from app.features.documents.repository import get_doc_status
 from app.database import settings
 from app.database import get_session
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -97,3 +98,28 @@ async def delete_doc(
             detail=str(exc),
         ) from exc
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+
+@router.get(
+    "/status/{document_id}",
+)
+async def doc_status(   
+    document_id:uuid.UUID,
+    session:AsyncSession=Depends(get_session),
+    user:User = Depends(get_current_user)
+    ):
+    try:
+        document = await get_doc_status(
+                    session=session,
+                    document_id=document_id,
+                    user_id=user.id,
+                )
+        if document is None:
+                raise HTTPException(
+                    status_code=404,
+                    detail="Document not found"
+                )
+    except:
+        raise
+    return document

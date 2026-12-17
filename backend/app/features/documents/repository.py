@@ -2,6 +2,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.features.documents.models import Document,DocumentChunk
 from uuid import UUID
 from sqlalchemy import select , delete
+from app.features.documents.schemas import DocumentStatus
 
 class FileDontBelong(Exception):
     """Raised when document dont belong to current User"""
@@ -101,3 +102,27 @@ async def delete_duplicate_chunk(doc_id: UUID, session: AsyncSession):
         )
     result = await session.execute(statement)
     return result
+
+
+async def get_doc_status(
+    session: AsyncSession,
+    document_id: UUID,
+    user_id: UUID,
+) -> DocumentStatus:
+    statement = select(
+        Document.status,
+        Document.synopsis,
+        Document.faqs,
+    ).where(
+        Document.id == document_id,
+        Document.user_id == user_id,
+    )
+    result = await session.execute(statement)
+    document = result.mappings().one_or_none()
+    
+
+    return {
+        "status": document.status,
+        "synopsis": document.synopsis,
+        "faqs": document.faqs,
+    }

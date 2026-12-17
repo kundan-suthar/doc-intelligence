@@ -1,6 +1,7 @@
 import io
 from pypdf import PdfReader
 from langchain_aws import ChatBedrockConverse
+from app.features.documents.schemas import DocumentSummary
 
 llm = ChatBedrockConverse(
     model="apac.amazon.nova-lite-v1:0",
@@ -9,17 +10,6 @@ llm = ChatBedrockConverse(
     max_tokens=1000
 )
 
-
-from pydantic import BaseModel, Field
-
-class DocumentSummary(BaseModel):
-    synopsis: str = Field(
-        description="A concise 200 word summary of the document."
-    )
-
-    faqs: list[str] = Field(
-        description="Three important questions based on the document."
-    )
 
 
 

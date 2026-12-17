@@ -1,7 +1,6 @@
 from fastapi import HTTPException, UploadFile, Depends
 from app.features.auth.models import User
-from app.features.documents.storage import S3Storage
-from app.database import settings
+from app.features.documents.storage import s3
 from app.features.documents.tasks import process_document
 from io import BytesIO
 from pypdf import PdfReader
@@ -25,13 +24,6 @@ class FileAlreadyExists(Exception):
     """Raised when document dont belong to current User"""
 
 PDF_MAGIC = b"%PDF-"
-
-s3 = S3Storage(
-    bucket=settings.S3_BUCKET_NAME,
-    region=settings.S3_REGION,
-    access_key=settings.S3_ACCESS_KEY,
-    secret_key=settings.S3_SECRET_KEY,
-)
 
 async def calculate_file_hash(file:bytes) -> str:
     content = file

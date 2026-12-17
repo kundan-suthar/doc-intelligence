@@ -94,7 +94,7 @@ async def create_doc_chunk(
     session.add(document_chunk)
     return document_chunk
 
-async def delete_duplicate_chunk(doc_id:str, session:AsyncSession):
+async def delete_duplicate_chunk(doc_id: UUID, session: AsyncSession):
     statement = delete(DocumentChunk).where(
             DocumentChunk.document_id == doc_id,
         )

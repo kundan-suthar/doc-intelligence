@@ -3,6 +3,7 @@ from fastapi import FastAPI
 from app.features.auth.router import router as auth_router
 from app.features.auth.router import users_router
 from app.features.documents.router import router as doc_router
+from app.features.chat.router import router as chat_router
 
 app = FastAPI(
     title="My FastAPI Backend",
@@ -12,6 +13,7 @@ app = FastAPI(
 app.include_router(auth_router)
 app.include_router(users_router)
 app.include_router(doc_router)
+app.include_router(chat_router)
 
 
 @app.get("/")

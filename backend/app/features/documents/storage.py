@@ -3,6 +3,7 @@ import uuid
 import boto3
 from botocore.config import Config
 from botocore.exceptions import ClientError
+from app.core.config import settings
 
 class StorageError(Exception):
     pass
@@ -72,3 +73,11 @@ class S3Storage:
                 return await asyncio.to_thread(generate_url)
             except ClientError as e:
                 raise StorageError("pre signed url generation failed") from e
+
+
+s3 = S3Storage(
+    bucket=settings.S3_BUCKET_NAME,
+    region=settings.S3_REGION,
+    access_key=settings.S3_ACCESS_KEY,
+    secret_key=settings.S3_SECRET_KEY,
+)

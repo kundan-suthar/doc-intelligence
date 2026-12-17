@@ -1,0 +1,61 @@
+import asyncio
+from uuid import UUID
+
+# Ensure User metadata is registered before worker code loads Document.
+from app.features.auth import models as _auth_models
+from app.core.worker_database import WorkerSessionLocal
+from app.features.documents.ingestion.chunking import create_chunks
+from app.features.documents.ingestion.embeddings import embeddings
+from app.features.documents.ingestion.pdf import extract_pages
+from app.features.documents.repository import (
+    create_doc_chunk,
+    delete_duplicate_chunk,
+    get_doc_by_id,
+)
+from app.features.documents.storage import s3
+
+
+async def process_document_workflow(doc_id: str):
+    document_id = UUID(doc_id)
+    async with WorkerSessionLocal() as session:
+        try:
+            doc = await get_doc_by_id(session=session, doc_id=document_id)
+            if doc is None:
+                raise ValueError(f"Document not found: {doc_id}")
+            print(" printintg from the task.............")
+            print(doc.storage_key)
+            pdf_bytes = await s3.get(doc.storage_key)
+            page_list = await asyncio.to_thread(extract_pages, pdf_bytes, doc_id)
+            chunked_text = await asyncio.to_thread(create_chunks, page_list)
+            texts = [chunk.page_content for chunk in chunked_text]
+            vectors = await embeddings.aembed_documents(texts)
+
+            doc.status = "processing"
+            doc.error_message = None
+            await session.commit()
+            await delete_duplicate_chunk(doc_id=document_id, session=session)
+            for index, (chunk, vector) in enumerate(zip(chunked_text, vectors)):
+                await create_doc_chunk(
+                    doc_id=document_id,
+                    chunk_index=index + 1,
+                    page_number=chunk.metadata["page_number"],
+                    content=chunk.page_content,
+                    embedding=vector,
+                    chunk_metadata=chunk.metadata,
+                    session=session,
+                )
+
+            doc.status = "available"
+            await session.commit()
+
+        except Exception as e:
+            await session.rollback()
+
+            doc = await get_doc_by_id(session=session, doc_id=document_id)
+
+            if doc:
+                doc.status = "failed"
+                doc.error_message = str(e)[:2000]
+                await session.commit()
+
+            raise

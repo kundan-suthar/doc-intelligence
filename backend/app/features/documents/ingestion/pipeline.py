@@ -13,6 +13,7 @@ from app.features.documents.repository import (
     delete_duplicate_chunk,
     get_doc_by_id,
 )
+from app.features.documents.models import DocumentStatus
 from app.features.documents.storage import s3
 
 async def process_document_workflow(doc_id: str):
@@ -29,10 +30,11 @@ async def process_document_workflow(doc_id: str):
             texts = [chunk.page_content for chunk in chunked_text]
             vectors = await embeddings.aembed_documents(texts)
 
-            doc.status = "processing"
+            doc.status = DocumentStatus.PROCESSING.value
             doc.error_message = None
             doc.synopsis = data["synopsis"]
             doc.faqs = data["faqs"]
+            doc.title = data["title"]
             await session.commit()
             await delete_duplicate_chunk(doc_id=document_id, session=session)
             for index, (chunk, vector) in enumerate(zip(chunked_text, vectors)):
@@ -46,7 +48,7 @@ async def process_document_workflow(doc_id: str):
                     session=session,
                 )
 
-            doc.status = "available"
+            doc.status = DocumentStatus.AVAILABLE.value
             await session.commit()
 
         except Exception as e:
@@ -55,7 +57,7 @@ async def process_document_workflow(doc_id: str):
             doc = await get_doc_by_id(session=session, doc_id=document_id)
 
             if doc:
-                doc.status = "failed"
+                doc.status = DocumentStatus.FAILED.value
                 doc.error_message = str(e)[:2000]
                 await session.commit()
 

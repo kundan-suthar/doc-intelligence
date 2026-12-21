@@ -2,6 +2,8 @@ from app.models.base import Base
 from sqlalchemy.orm import Mapped, mapped_column
 import uuid
 from datetime import datetime
+from enum import Enum
+
 from sqlalchemy import (
     BigInteger,
     DateTime,
@@ -13,17 +15,16 @@ from sqlalchemy import (
     Uuid,
     func,
     text,
-    Enum
 )
 from pgvector.sqlalchemy import Vector
 from sqlalchemy.dialects.postgresql import JSONB
 
 
 class DocumentStatus(str, Enum):
-    UPLOADED = "uploaded"
+    PENDING_UPLOAD = "pending_upload"
     QUEUED = "queued"
     PROCESSING = "processing"
-    COMPLETED = "completed"
+    AVAILABLE = "available"
     FAILED = "failed"
 
 class Document(Base):
@@ -50,6 +51,7 @@ class Document(Base):
     error_message: Mapped[str | None] = mapped_column(Text)
     synopsis: Mapped[str] = mapped_column(Text, nullable=False,)
     faqs: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
+    title: Mapped[str] = mapped_column(Text, nullable=False,)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )

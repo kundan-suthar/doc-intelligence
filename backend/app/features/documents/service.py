@@ -9,6 +9,7 @@ from pypdf.errors import PdfReadError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.features.documents.repository import create, get_doc_by_id, get_all_doc, delete_document, get_existing_document
+from app.features.documents.models import DocumentStatus
 import uuid 
 import hashlib
 import logging
@@ -88,7 +89,7 @@ async def upload_pdf(
                 file_size=file_size,
                 sha256=sha_file,
                 page_count=page_count,
-                status="pending_upload"
+                status=DocumentStatus.PENDING_UPLOAD.value
                 )
     await session.commit()
     
@@ -97,7 +98,7 @@ async def upload_pdf(
         await s3.upload(key, file, 'application/pdf')
         
     except Exception as e:
-        doc.status = "failed"
+        doc.status = DocumentStatus.FAILED.value
         doc.error_message = str(e)[:500]
         await session.commit()
         logger.exception("Document upload failed", extra={"key": key})
@@ -105,7 +106,7 @@ async def upload_pdf(
         if upload_attempted:
             await _delete_quietly(key)  
         raise Exception(500, "failed to upload document")
-    doc.status = "enqueue"
+    doc.status = DocumentStatus.QUEUED.value
     await session.flush()
     await session.refresh(doc)
     await session.commit()

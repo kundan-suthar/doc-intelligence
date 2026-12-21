@@ -54,6 +54,8 @@ async def generate_synopsis_and_faqs(pdf_bytes):
     - Generate exactly 3 relevant FAQs.
     - FAQs must be based only on the document.
     - Do not invent information.
+    - Create a title for conversation based on given Document.
+    - keep title length in 3 to 5 words.
 
     Document:
     {document_text}

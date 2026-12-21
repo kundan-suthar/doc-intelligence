@@ -1,5 +1,9 @@
 from sqlalchemy.ext.asyncio import AsyncSession
-from app.features.documents.models import Document,DocumentChunk
+from app.features.documents.models import (
+    Document,
+    DocumentChunk,
+    DocumentStatus as DocumentState,
+)
 from uuid import UUID
 from sqlalchemy import select , delete
 from app.features.documents.schemas import DocumentStatus
@@ -27,12 +31,16 @@ async def create(
         sha256=sha256,
         page_count=page_count,
         status=status,
-        synopsis=""
+        synopsis="",
+        title=""
     )
     session.add(doc)
     return doc
 
-ACTIVE_STATUSES = ("pending_upload", "available")
+ACTIVE_STATUSES = (
+    DocumentState.PENDING_UPLOAD.value,
+    DocumentState.AVAILABLE.value,
+)
 
 async def get_existing_document(
     session: AsyncSession, 

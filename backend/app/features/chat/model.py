@@ -1,6 +1,7 @@
 
 import uuid
 from datetime import datetime
+from enum import Enum
 
 from sqlalchemy import (
     BigInteger,
@@ -17,6 +18,18 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.features.auth.models import User
 from app.models.base import Base
+
+
+class MessageRole(str, Enum):
+    USER = "user"
+    ASSISTANT = "assistant"
+
+
+class MessageStatus(str, Enum):
+    PENDING = "pending"
+    STREAMING = "streaming"
+    COMPLETED = "completed"
+    FAILED = "failed"
 
 
 

@@ -1,17 +1,33 @@
 from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.responses import StreamingResponse
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.database import AsyncSessionLocal, get_session
 from app.features.auth.dependencies import get_current_user
 from app.features.auth.models import User
-from app.database import get_session
+from app.features.chat.context import (
+    PromptTokenBudgetExceeded,
+    build_conversation_context,
+)
 from app.features.chat.repository import (
+    ConversationDocumentsUnavailable,
+    ConversationNotBelongToUser,
+    ConversationNotFound,
     DocumentNotBelongToUser,
     DocumentNotFound,
     DocumentNotReady,
 )
 from app.features.chat.model import Conversation
-from app.features.chat.schema import ConversationRead, StartChatRequest
+from app.features.chat.schema import ChatQuery, ConversationRead, StartChatRequest
 from app.features.chat.service import create_conversation_session
-from sqlalchemy.ext.asyncio import AsyncSession
+from app.features.chat.retrieval.service import (
+    QueryEmbeddingError,
+    QueryEmbeddingRateLimited,
+    QueryEmbeddingTimedOut,
+    retrieve_document_context,
+)
+from app.features.chat.streaming import stream_conversation_response
+from app.features.documents.ingestion.document_summaries import llm
 
 router = APIRouter(prefix="/chat", tags=["chat"])
 
@@ -48,3 +64,136 @@ async def start_chat(
             status_code=status.HTTP_409_CONFLICT,
             detail="Document is not ready for chat",
         ) from exc
+
+
+
+@router.post(
+    "/converse",
+    response_class=StreamingResponse,
+    responses={
+        200: {
+            "description": (
+                "SSE stream with message_start, token, citation, "
+                "message_complete, or error events."
+            ),
+            "content": {
+                "text/event-stream": {
+                    "schema": {"type": "string"},
+                    "examples": {
+                        "message_start": {
+                            "value": (
+                                'event: message_start\n'
+                                'data: {"type":"message_start","message_id":"..."}\n\n'
+                            )
+                        },
+                        "token": {
+                            "value": (
+                                'event: token\n'
+                                'data: {"type":"token","delta":"Answer"}\n\n'
+                            )
+                        },
+                        "citation": {
+                            "value": (
+                                'event: citation\n'
+                                'data: {"type":"citation","source_id":"S1",'
+                                '"document_id":"...","page_number":1}\n\n'
+                            )
+                        },
+                        "message_complete": {
+                            "value": (
+                                'event: message_complete\n'
+                                'data: {"type":"message_complete",'
+                                '"finish_reason":"stop"}\n\n'
+                            )
+                        },
+                        "error": {
+                            "value": (
+                                'event: error\n'
+                                'data: {"type":"error","code":"provider_unavailable",'
+                                '"message":"The answer service is temporarily unavailable.",'
+                                '"retryable":true}\n\n'
+                            )
+                        },
+                    },
+                }
+            },
+        },
+        401: {"description": "Missing or invalid bearer credentials."},
+        403: {"description": "The conversation belongs to another user."},
+        404: {"description": "The conversation does not exist."},
+        409: {"description": "The conversation has no available linked documents."},
+        413: {"description": "The prompt exceeds the configured token budget."},
+        422: {"description": "Invalid request body."},
+        503: {"description": "The embedding provider is unavailable."},
+        504: {"description": "The embedding provider timed out."},
+    },
+)
+async def start_converse(
+    payload: ChatQuery,
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+) -> StreamingResponse:
+    user_id = user.id
+    try:
+        chunks = await retrieve_document_context(
+            conversation_id=payload.conversation_id,
+            user_id=user_id,
+            query=payload.query,
+            session=session,
+        )
+        print("chunks",chunks)
+        prompt = await build_conversation_context(
+            conversation_id=payload.conversation_id,
+            user_id=user_id,
+            current_query=payload.query,
+            retrieved_chunks=chunks,
+            session=session,
+        )
+        
+    except ConversationNotFound as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Conversation not found",
+        ) from exc
+    except ConversationNotBelongToUser as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Conversation does not belong to the current user",
+        ) from exc
+    except ConversationDocumentsUnavailable as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Conversation documents are not available for chat",
+        ) from exc
+    except PromptTokenBudgetExceeded as exc:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail="The prompt exceeds the configured token budget",
+        ) from exc
+    except QueryEmbeddingTimedOut as exc:
+        raise HTTPException(
+            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+            detail="The embedding service timed out",
+        ) from exc
+    except (QueryEmbeddingRateLimited, QueryEmbeddingError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="The embedding service is temporarily unavailable",
+        ) from exc
+
+    await session.rollback()
+    return StreamingResponse(
+        stream_conversation_response(
+            conversation_id=payload.conversation_id,
+            user_id=user_id,
+            query=payload.query,
+            prompt=prompt,
+            session_factory=AsyncSessionLocal,
+            llm_client=llm,
+        ),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+        },
+    )

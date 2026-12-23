@@ -13,6 +13,18 @@ class Settings(BaseSettings):
     S3_BUCKET_NAME:str
     MAX_UPLOAD_SIZE_MB:int
     WORKER_DATABASE_URL:str
+    RETRIEVAL_TOP_K: int = Field(default=5, ge=1, le=50)
+    RETRIEVAL_RELEVANCE_THRESHOLD: float = Field(default=0.3, ge=-1, le=1)
+    EMBEDDING_TIMEOUT_SECONDS: float = Field(default=60, gt=0)
+    EMBEDDING_CONNECT_TIMEOUT_SECONDS: float = Field(default=5, gt=0)
+    EMBEDDING_READ_TIMEOUT_SECONDS: float = Field(default=15, gt=0)
+    EMBEDDING_MAX_ATTEMPTS: int = Field(default=3, ge=1, le=5)
+    CONVERSATION_HISTORY_LIMIT: int = Field(default=12, ge=0, le=100)
+    PROMPT_TOKEN_BUDGET: int = Field(default=6000, gt=0)
+    PROMPT_CHARS_PER_TOKEN: float = Field(default=3.0, gt=0)
+    LLM_GENERATION_TIMEOUT_SECONDS: float = Field(default=120, gt=0)
+    LLM_CONNECT_TIMEOUT_SECONDS: float = Field(default=5, gt=0)
+    LLM_READ_TIMEOUT_SECONDS: float = Field(default=60, gt=0)
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
 

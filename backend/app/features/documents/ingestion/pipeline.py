@@ -20,27 +20,65 @@ async def process_document_workflow(doc_id: str):
     document_id = UUID(doc_id)
     async with WorkerSessionLocal() as session:
         try:
+            # doc = await get_doc_by_id(session=session, doc_id=document_id)
+            # if doc is None:
+            #     raise ValueError(f"Document not found: {doc_id}")
+            # pdf_bytes = await s3.get(doc.storage_key)
+            # data = await generate_synopsis_and_faqs(pdf_bytes)
+            # page_list = await asyncio.to_thread(extract_pages, pdf_bytes)
+            # chunked_text = await asyncio.to_thread(create_chunks, page_list)
+            # texts = [chunk.page_content for chunk in chunked_text]
+            # vectors = await embeddings.aembed_documents(texts)
+
+            # doc.status = DocumentStatus.PROCESSING.value
+            # doc.error_message = None
+            # doc.synopsis = data["synopsis"]
+            # doc.faqs = data["faqs"]
+            # doc.title = data["title"]
+            # await session.commit()
+            # await delete_duplicate_chunk(doc_id=document_id, session=session)
+            # for index, (chunk, vector) in enumerate(zip(chunked_text, vectors)):
+            #     await create_doc_chunk(
+            #         doc_id=document_id,
+            #         chunk_index=index + 1,
+            #         page_number=chunk.metadata["page_number"],
+            #         content=chunk.page_content,
+            #         embedding=vector,
+            #         chunk_metadata=chunk.metadata,
+            #         session=session,
+            #     )
+
+            # doc.status = DocumentStatus.AVAILABLE.value
+            # await session.commit()
             doc = await get_doc_by_id(session=session, doc_id=document_id)
             if doc is None:
                 raise ValueError(f"Document not found: {doc_id}")
-            pdf_bytes = await s3.get(doc.storage_key)
-            data = await generate_synopsis_and_faqs(pdf_bytes)
-            page_list = await asyncio.to_thread(extract_pages, pdf_bytes)
-            chunked_text = await asyncio.to_thread(create_chunks, page_list)
-            texts = [chunk.page_content for chunk in chunked_text]
-            vectors = await embeddings.aembed_documents(texts)
 
+            # mark PROCESSING before the slow work
             doc.status = DocumentStatus.PROCESSING.value
             doc.error_message = None
+            await session.commit()
+
+            pdf_bytes = await s3.get(doc.storage_key)
+            data = await generate_synopsis_and_faqs(pdf_bytes)
+            items = await asyncio.to_thread(extract_pages, pdf_bytes)
+            chunks = await asyncio.to_thread(create_chunks, items)
+            if not chunks:
+                raise ValueError("No extractable text (scanned PDF?)")
+
+            # pop embed_text so it isn't stored in chunk_metadata
+            texts = [c.metadata.pop("embed_text", c.page_content) for c in chunks]
+            vectors = await embeddings.aembed_documents(texts)
+
             doc.synopsis = data["synopsis"]
             doc.faqs = data["faqs"]
             doc.title = data["title"]
-            await session.commit()
+
             await delete_duplicate_chunk(doc_id=document_id, session=session)
-            for index, (chunk, vector) in enumerate(zip(chunked_text, vectors)):
+            for index, (chunk, vector) in enumerate(zip(chunks, vectors), start=1):
                 await create_doc_chunk(
                     doc_id=document_id,
-                    chunk_index=index + 1,
+                    chunk_index=index,
                     page_number=chunk.metadata["page_number"],
                     content=chunk.page_content,
                     embedding=vector,

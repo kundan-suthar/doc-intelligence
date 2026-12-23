@@ -1,13 +1,20 @@
 import io
 from pypdf import PdfReader
+from botocore.config import Config
 from langchain_aws import ChatBedrockConverse
+
+from app.core.config import settings
 from app.features.documents.schemas import DocumentSummary
 
 llm = ChatBedrockConverse(
-    model="apac.amazon.nova-lite-v1:0",
+    model="apac.amazon.nova-pro-v1:0",
     region_name="ap-south-1",
     temperature=0.2,
-    max_tokens=1000
+    max_tokens=1000,
+    config=Config(
+        connect_timeout=settings.LLM_CONNECT_TIMEOUT_SECONDS,
+        read_timeout=settings.LLM_READ_TIMEOUT_SECONDS,
+    ),
 )
 
 

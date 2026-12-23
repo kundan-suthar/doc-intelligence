@@ -1,9 +1,21 @@
 from uuid import UUID
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.features.chat.model import Conversation, ConversationDocument
-from app.features.documents.models import Document, DocumentStatus
+from app.features.chat.model import (
+    Conversation,
+    ConversationDocument,
+    Message,
+    MessageRole,
+    MessageStatus,
+)
+from app.features.chat.retrieval.types import RetrievalCandidate
+from app.features.documents.models import (
+    Document,
+    DocumentChunk,
+    DocumentStatus,
+)
 
 
 class DocumentNotFound(Exception):
@@ -16,6 +28,31 @@ class DocumentNotBelongToUser(Exception):
 
 class DocumentNotReady(Exception):
     """The requested document is not ready for chat."""
+
+
+class ConversationNotFound(Exception):
+    """The requested conversation does not exist."""
+
+
+class ConversationNotBelongToUser(Exception):
+    """The requested conversation belongs to another user."""
+
+
+class ConversationDocumentsUnavailable(Exception):
+    """The conversation has no documents available for retrieval."""
+
+
+async def _get_owned_conversation(
+    conversation_id: UUID,
+    user_id: UUID,
+    session: AsyncSession,
+) -> Conversation:
+    conversation = await session.get(Conversation, conversation_id)
+    if conversation is None:
+        raise ConversationNotFound
+    if conversation.user_id != user_id:
+        raise ConversationNotBelongToUser
+    return conversation
 
 
 async def create_conversation(
@@ -44,3 +81,128 @@ async def create_conversation(
     await session.commit()
 
     return conversation
+
+
+async def get_available_conversation_document_ids(
+    conversation_id: UUID,
+    user_id: UUID,
+    session: AsyncSession,
+) -> list[UUID]:
+    await _get_owned_conversation(conversation_id, user_id, session)
+
+    statement = (
+        select(Document.id, Document.status)
+        .join(
+            ConversationDocument,
+            ConversationDocument.document_id == Document.id,
+        )
+        .where(
+            ConversationDocument.conversation_id == conversation_id,
+            Document.user_id == user_id,
+        )
+        .order_by(Document.id)
+    )
+    documents = (await session.execute(statement)).all()
+
+    if not documents or any(
+        status != DocumentStatus.AVAILABLE.value for _, status in documents
+    ):
+        raise ConversationDocumentsUnavailable
+
+    return [document_id for document_id, _ in documents]
+
+
+async def get_recent_conversation_messages(
+    *,
+    conversation_id: UUID,
+    user_id: UUID,
+    limit: int,
+    session: AsyncSession,
+    exclude_message_id: UUID | None = None,
+) -> list[Message]:
+    await _get_owned_conversation(conversation_id, user_id, session)
+    if limit < 0:
+        raise ValueError("limit must not be negative")
+    if limit == 0:
+        return []
+
+    statement = select(Message).where(
+        Message.conversation_id == conversation_id,
+        Message.role.in_(
+            (MessageRole.USER.value, MessageRole.ASSISTANT.value)
+        ),
+        Message.status == MessageStatus.COMPLETED.value,
+    )
+    if exclude_message_id is not None:
+        statement = statement.where(Message.id != exclude_message_id)
+
+    statement = (
+        statement
+        .order_by(Message.created_at.desc(), Message.id.desc())
+        .limit(limit)
+    )
+    result = await session.execute(statement)
+    return list(reversed(result.scalars().all()))
+
+
+async def search_relevant_chunks(
+    *,
+    conversation_id: UUID,
+    user_id: UUID,
+    document_ids: list[UUID],
+    query_embedding: list[float],
+    top_k: int,
+    relevance_threshold: float,
+    session: AsyncSession,
+) -> list[RetrievalCandidate]:
+    if not document_ids:
+        return []
+
+    distance = DocumentChunk.embedding.cosine_distance(query_embedding)
+    linked_document_ids = (
+        select(ConversationDocument.document_id)
+        .join(
+            Conversation,
+            Conversation.id == ConversationDocument.conversation_id,
+        )
+        .where(
+            ConversationDocument.conversation_id == conversation_id,
+            Conversation.user_id == user_id,
+        )
+    )
+    statement = (
+        select(
+            DocumentChunk.id.label("chunk_id"),
+            DocumentChunk.document_id,
+            DocumentChunk.page_number,
+            DocumentChunk.content,
+            DocumentChunk.chunk_metadata,
+            Document.title.label("document_title"),
+            distance.label("distance"),
+        )
+        .join(Document, Document.id == DocumentChunk.document_id)
+        .where(
+            DocumentChunk.document_id.in_(document_ids),
+            DocumentChunk.document_id.in_(linked_document_ids),
+            Document.user_id == user_id,
+            Document.status == DocumentStatus.AVAILABLE.value,
+            DocumentChunk.embedding.is_not(None),
+            distance <= 1.0 - relevance_threshold,
+        )
+        .order_by(distance.asc(), DocumentChunk.id.asc())
+        .limit(top_k)
+    )
+    rows = (await session.execute(statement)).all()
+    print('rows' ,rows)
+    return [
+        RetrievalCandidate(
+            chunk_id=row.chunk_id,
+            document_id=row.document_id,
+            page_number=row.page_number,
+            content=row.content,
+            metadata=dict(row.chunk_metadata or {}),
+            document_title=row.document_title,
+            distance=float(row.distance),
+        )
+        for row in rows
+    ]

@@ -50,6 +50,7 @@ class CitationReference:
     document_title: str
     page_number: int | None
     metadata: dict[str, object]
+    text: str
 
 
 @dataclass(frozen=True)
@@ -142,6 +143,7 @@ def construct_conversation_prompt(
             document_title=chunk.document_title,
             page_number=chunk.page_number,
             metadata=dict(chunk.metadata),
+            text=chunk.content,
         )
         for index, chunk in enumerate(retrieved_chunks, start=1)
     }

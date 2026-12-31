@@ -23,6 +23,23 @@ class ConversationRead(BaseModel):
     updated_at: datetime
 
 
+class CitationRead(BaseModel):
+    source_id: str | None
+    page_number: int | None
+    text: str
+
+
+class MessageRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    role: Literal["user", "assistant"]
+    content: str
+    status: Literal["pending", "streaming", "completed", "failed"]
+    created_at: datetime
+    citations: list[CitationRead]
+
+
 class ChatQuery(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -54,6 +71,7 @@ class CitationEvent(BaseModel):
     document_id: UUID
     document_title: str
     page_number: int | None
+    text: str
     metadata: dict[str, object]
 
 

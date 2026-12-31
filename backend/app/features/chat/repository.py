@@ -7,6 +7,7 @@ from app.features.chat.model import (
     Conversation,
     ConversationDocument,
     Message,
+    MessageCitation,
     MessageRole,
     MessageStatus,
 )
@@ -81,6 +82,59 @@ async def create_conversation(
     await session.commit()
 
     return conversation
+
+
+async def list_document_conversations(
+    document_id: UUID,
+    user_id: UUID,
+    session: AsyncSession,
+) -> list[Conversation]:
+    """Return the user's conversations about a document, latest first."""
+    statement = (
+        select(Conversation)
+        .join(
+            ConversationDocument,
+            ConversationDocument.conversation_id == Conversation.id,
+        )
+        .where(
+            ConversationDocument.document_id == document_id,
+            Conversation.user_id == user_id,
+        )
+        .order_by(Conversation.updated_at.desc(), Conversation.id)
+    )
+    return list((await session.scalars(statement)).all())
+
+
+async def list_conversation_messages(
+    conversation_id: UUID,
+    user_id: UUID,
+    session: AsyncSession,
+) -> list[tuple[Message, list[tuple[MessageCitation, str]]]]:
+    """Return an owned conversation's messages, oldest first.
+
+    Each comes with its citations and the document text they refer to.
+    """
+    await _get_owned_conversation(conversation_id, user_id, session)
+    messages = (
+        await session.scalars(
+            select(Message)
+            .where(Message.conversation_id == conversation_id)
+            .order_by(Message.created_at, Message.id)
+        )
+    ).all()
+    citations: dict[UUID, list[tuple[MessageCitation, str]]] = {
+        message.id: [] for message in messages
+    }
+    rows = await session.execute(
+        select(MessageCitation, DocumentChunk.content)
+        .join(Message, Message.id == MessageCitation.message_id)
+        .join(DocumentChunk, DocumentChunk.id == MessageCitation.chunk_id)
+        .where(Message.conversation_id == conversation_id)
+        .order_by(MessageCitation.source_id)
+    )
+    for citation, text in rows:
+        citations[citation.message_id].append((citation, text))
+    return [(message, citations[message.id]) for message in messages]
 
 
 async def get_available_conversation_document_ids(

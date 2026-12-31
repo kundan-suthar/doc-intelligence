@@ -92,4 +92,6 @@ class MessageCitation(Base):
     chunk_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("document_chunks.id", ondelete="CASCADE"), nullable=False
     )
+    # The marker used in the answer text, e.g. "S1".
+    source_id: Mapped[str | None] = mapped_column(String(20))
     page_number: Mapped[int | None] = mapped_column(Integer)

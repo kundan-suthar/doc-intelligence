@@ -1,3 +1,5 @@
+from uuid import UUID
+
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -16,9 +18,17 @@ from app.features.chat.repository import (
     DocumentNotBelongToUser,
     DocumentNotFound,
     DocumentNotReady,
+    list_conversation_messages,
+    list_document_conversations,
 )
 from app.features.chat.model import Conversation
-from app.features.chat.schema import ChatQuery, ConversationRead, StartChatRequest
+from app.features.chat.schema import (
+    ChatQuery,
+    CitationRead,
+    ConversationRead,
+    MessageRead,
+    StartChatRequest,
+)
 from app.features.chat.service import create_conversation_session
 from app.features.chat.retrieval.service import (
     QueryEmbeddingError,
@@ -65,6 +75,55 @@ async def start_chat(
             detail="Document is not ready for chat",
         ) from exc
 
+
+
+@router.get("/conversations", response_model=list[ConversationRead])
+async def get_conversations(
+    document_id: UUID,
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+) -> list[Conversation]:
+    """List the user's conversations about a document, latest first."""
+    return await list_document_conversations(document_id, user.id, session)
+
+
+@router.get("/conversations/{conversation_id}/messages")
+async def get_messages(
+    conversation_id: UUID,
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+) -> list[MessageRead]:
+    """Return a conversation's messages, oldest first."""
+    try:
+        messages = await list_conversation_messages(conversation_id, user.id, session)
+    except ConversationNotFound as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Conversation not found",
+        ) from exc
+    except ConversationNotBelongToUser as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Conversation does not belong to the current user",
+        ) from exc
+    return [
+        MessageRead(
+            id=message.id,
+            role=message.role,
+            content=message.content,
+            status=message.status,
+            created_at=message.created_at,
+            citations=[
+                CitationRead(
+                    source_id=citation.source_id,
+                    page_number=citation.page_number,
+                    text=text,
+                )
+                for citation, text in citations
+            ],
+        )
+        for message, citations in messages
+    ]
 
 
 @router.post(
@@ -141,7 +200,6 @@ async def start_converse(
             query=payload.query,
             session=session,
         )
-        print("chunks",chunks)
         prompt = await build_conversation_context(
             conversation_id=payload.conversation_id,
             user_id=user_id,

@@ -56,10 +56,8 @@ async def get_existing_document(
         Document.status.in_(ACTIVE_STATUSES),
     ).limit(1)  # older data may already contain several active copies
     return (await session.execute(stmt)).scalar_one_or_none()
-    
 
 
-    
 async def get_doc_by_id(
     session: AsyncSession,
     doc_id: UUID,
@@ -136,12 +134,25 @@ async def create_doc_chunk(
     session.add(document_chunk)
     return document_chunk
 
-async def delete_duplicate_chunk(doc_id: UUID, session: AsyncSession):
-    statement = delete(DocumentChunk).where(
-            DocumentChunk.document_id == doc_id,
+async def get_saved_chunks(doc_id: UUID, session: AsyncSession) -> dict[int, str]:
+    """Return the content of the chunks already saved, by chunk_index."""
+    rows = await session.execute(
+        select(DocumentChunk.chunk_index, DocumentChunk.content).where(
+            DocumentChunk.document_id == doc_id
         )
-    result = await session.execute(statement)
-    return result
+    )
+    return {index: content for index, content in rows}
+
+
+async def delete_chunks(
+    doc_id: UUID, chunk_indexes: list[int], session: AsyncSession
+) -> None:
+    await session.execute(
+        delete(DocumentChunk).where(
+            DocumentChunk.document_id == doc_id,
+            DocumentChunk.chunk_index.in_(chunk_indexes),
+        )
+    )
 
 
 async def get_doc_status(

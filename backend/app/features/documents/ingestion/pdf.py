@@ -284,4 +284,7 @@ def extract_pages(pdf_bytes: bytes) -> list[dict]:
                     )
                 )
 
+            # Pages stay in memory until closed: about 8 MB each.
+            page.close()
+
     return items

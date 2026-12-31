@@ -7,9 +7,11 @@ from app.features.documents.service import (
     delete_document_by_id,
     FileDoesNotBelong,
     FileDoesNotExist,
-    FileAlreadyExists
+    FileAlreadyExists,
+    InvalidPdf,
 )
 from app.features.documents.repository import get_doc_status
+from app.features.documents.schemas import DocumentListItem
 from app.database import settings
 from app.database import get_session
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -30,10 +32,15 @@ async def upload_doc(user: User = Depends(get_current_user),  session:AsyncSessi
 
         file_data = await read_validated_pdf(file, settings.MAX_UPLOAD_SIZE_MB * 1024 * 1024)
         res = await upload_pdf(file=file_data, user=user, session=session, filename=file.filename,mime_type=file.content_type, file_size=file.size )
-        return {"filename":file.filename, "content_type":file.content_type}
+        return {"id":res.id, "filename":file.filename, "content_type":file.content_type}
     except FileAlreadyExists as exc:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
+                detail=str(exc),
+            ) from exc
+    except InvalidPdf as exc:
+            raise HTTPException(
+                status_code=422,
                 detail=str(exc),
             ) from exc
 
@@ -42,7 +49,7 @@ async def upload_doc(user: User = Depends(get_current_user),  session:AsyncSessi
 async def get_all_documents(
     session:AsyncSession=Depends(get_session),
     user: User = Depends(get_current_user)
-):
+) -> list[DocumentListItem]:
     return await get_all_pdf(session=session, user_id=user.id)
     
 @router.get("/{document_id}")

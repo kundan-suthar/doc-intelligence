@@ -4,6 +4,7 @@ from app.features.documents.models import (
     DocumentChunk,
     DocumentStatus as DocumentState,
 )
+from app.features.chat.model import Conversation, ConversationDocument
 from uuid import UUID
 from sqlalchemy import select , delete
 from app.features.documents.schemas import DocumentStatus
@@ -39,19 +40,21 @@ async def create(
 
 ACTIVE_STATUSES = (
     DocumentState.PENDING_UPLOAD.value,
+    DocumentState.QUEUED.value,
+    DocumentState.PROCESSING.value,
     DocumentState.AVAILABLE.value,
 )
 
 async def get_existing_document(
     session: AsyncSession, 
-    # user_id: UUID, 
+    user_id: UUID,
     sha256: str
 ) -> Document | None:
     stmt = select(Document).where(
-        # Document.user_id == user_id,
+        Document.user_id == user_id,
         Document.sha256 == sha256,
         Document.status.in_(ACTIVE_STATUSES),
-    )
+    ).limit(1)  # older data may already contain several active copies
     return (await session.execute(stmt)).scalar_one_or_none()
     
 
@@ -67,9 +70,38 @@ async def get_all_doc(
     session: AsyncSession,
     user_id: UUID
 ) -> list[Document]:
-    query_stmt = select(Document).where(Document.user_id == user_id)
+    query_stmt = (
+        select(Document)
+        .where(Document.user_id == user_id)
+        .order_by(Document.created_at.desc(), Document.id)
+    )
     result =   await session.scalars(query_stmt)
     return  result.all()
+
+async def delete_document_conversations(
+    session: AsyncSession,
+    doc_id: UUID,
+    user_id: UUID,
+) -> None:
+    """Delete conversations about this document and no other.
+
+    Deleting a document only removes its link to a conversation, which would
+    otherwise leave the messages behind.
+    """
+    linked = select(ConversationDocument.conversation_id).where(
+        ConversationDocument.document_id == doc_id
+    )
+    linked_to_others = select(ConversationDocument.conversation_id).where(
+        ConversationDocument.document_id != doc_id
+    )
+    await session.execute(
+        delete(Conversation).where(
+            Conversation.user_id == user_id,
+            Conversation.id.in_(linked),
+            Conversation.id.not_in(linked_to_others),
+        )
+    )
+
 
 async def delete_document(
     session: AsyncSession,
@@ -116,7 +148,7 @@ async def get_doc_status(
     session: AsyncSession,
     document_id: UUID,
     user_id: UUID,
-) -> DocumentStatus:
+) -> dict | None:
     statement = select(
         Document.status,
         Document.synopsis,
@@ -127,7 +159,8 @@ async def get_doc_status(
     )
     result = await session.execute(statement)
     document = result.mappings().one_or_none()
-    
+    if document is None:
+        return None
 
     return {
         "status": document.status,

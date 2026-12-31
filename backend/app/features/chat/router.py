@@ -19,6 +19,7 @@ from app.features.chat.repository import (
     DocumentNotFound,
     DocumentNotReady,
     list_conversation_messages,
+    delete_conversation,
     list_conversations,
 )
 from app.features.chat.model import Conversation
@@ -96,6 +97,29 @@ async def get_conversations(
         )
         for conversation, linked_id in conversations
     ]
+
+
+@router.delete(
+    "/conversations/{conversation_id}", status_code=status.HTTP_204_NO_CONTENT
+)
+async def remove_conversation(
+    conversation_id: UUID,
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+) -> None:
+    """Delete a conversation and its messages. The document stays."""
+    try:
+        await delete_conversation(conversation_id, user.id, session)
+    except ConversationNotFound as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Conversation not found",
+        ) from exc
+    except ConversationNotBelongToUser as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Conversation does not belong to the current user",
+        ) from exc
 
 
 @router.get("/conversations/{conversation_id}/messages")

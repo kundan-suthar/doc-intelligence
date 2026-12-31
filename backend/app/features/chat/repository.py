@@ -112,6 +112,17 @@ async def list_conversations(
     return [(conversation, linked_id) for conversation, linked_id in rows]
 
 
+async def delete_conversation(
+    conversation_id: UUID,
+    user_id: UUID,
+    session: AsyncSession,
+) -> None:
+    """Delete an owned conversation; its messages and citations go with it."""
+    conversation = await _get_owned_conversation(conversation_id, user_id, session)
+    await session.delete(conversation)
+    await session.commit()
+
+
 async def list_conversation_messages(
     conversation_id: UUID,
     user_id: UUID,

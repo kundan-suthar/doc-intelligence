@@ -200,6 +200,27 @@ async def test_messages_of_another_user_are_refused(client, session):
     assert missing.status_code == 404
 
 
+async def test_deleting_a_conversation_keeps_the_document_and_other_chats(client, session):
+    document = await _document(session, client.user)
+    conversation = await _conversation(session, client.user, document)
+    await _answered_question(session, conversation, document)
+    await _conversation(session, client.user, document, title="kept")
+    path = f"/chat/conversations/{conversation.id}"
+
+    owner = client.user
+    client.user = await _user(session)
+    refused = await client.delete(path)
+    client.user = owner
+    deleted = await client.delete(path)
+    again = await client.delete(path)
+
+    assert [refused.status_code, deleted.status_code, again.status_code] == [403, 204, 404]
+    assert (await session.scalars(select(Conversation.title))).all() == ["kept"]
+    assert await session.scalar(select(func.count()).select_from(Message)) == 0
+    assert await session.scalar(select(func.count()).select_from(MessageCitation)) == 0
+    assert await session.scalar(select(func.count()).select_from(Document)) == 1
+
+
 async def test_deleting_a_document_deletes_only_its_own_conversations(client, session):
     document = await _document(session, client.user)
     other = await _document(session, client.user)

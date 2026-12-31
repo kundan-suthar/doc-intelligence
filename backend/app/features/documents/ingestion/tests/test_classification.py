@@ -3,6 +3,7 @@ from app.features.documents.ingestion.classification import (
     DocumentType,
     classify_document,
 )
+from app.features.documents.ingestion.chunking import create_chunks
 from app.features.documents.ingestion.profiling import profile_document
 from app.features.documents.ingestion.strategies import (
     ChunkingStrategy,
@@ -282,3 +283,20 @@ def test_selector_uses_recursive_fallback_for_unknown_classification():
     assert config.recommended_strategies == (ChunkingStrategy.RECURSIVE,)
     assert config.fallback_strategy == ChunkingStrategy.RECURSIVE
     assert config.used_fallback
+
+
+def test_strategy_configuration_is_attached_to_chunks():
+    items = [
+        _text(
+            "1. Introduction\nThis section explains the background and "
+            "purpose of the document in sufficient detail for future use.\n"
+            "2. Details\nThis section records the relevant information."
+        )
+    ]
+    profile, classification = _classify(items)
+    config = select_chunking_strategy(profile, classification)
+
+    chunks = create_chunks(items, config)
+
+    assert chunks
+    assert chunks[0].metadata["document_strategy"] == config.to_dict()

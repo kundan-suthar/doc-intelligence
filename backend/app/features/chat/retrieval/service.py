@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import math
+import re
 from uuid import UUID
 
 from botocore.exceptions import (
@@ -20,6 +21,50 @@ from app.features.documents.ingestion.embeddings import (
 )
 
 logger = logging.getLogger(__name__)
+
+_KEYWORD_STOP_WORDS = {
+    "a",
+    "an",
+    "and",
+    "are",
+    "as",
+    "at",
+    "be",
+    "by",
+    "can",
+    "could",
+    "did",
+    "do",
+    "does",
+    "for",
+    "from",
+    "how",
+    "i",
+    "in",
+    "is",
+    "it",
+    "me",
+    "of",
+    "on",
+    "or",
+    "please",
+    "show",
+    "tell",
+    "that",
+    "the",
+    "this",
+    "to",
+    "was",
+    "what",
+    "when",
+    "where",
+    "which",
+    "who",
+    "why",
+    "with",
+    "would",
+    "document",
+}
 
 RATE_LIMIT_ERROR_CODES = {
     "ProvisionedThroughputExceededException",
@@ -73,7 +118,6 @@ async def retrieve_document_context(
         user_id=user_id,
         session=session,
     )
-    print("related docs:", document_ids)
     query_embedding = await _embed_query(query)
 
     candidates = await repository.search_relevant_chunks(
@@ -81,11 +125,11 @@ async def retrieve_document_context(
         user_id=user_id,
         document_ids=document_ids,
         query_embedding=query_embedding,
+        keyword_terms=_keyword_terms(query),
         top_k=result_limit,
         relevance_threshold=minimum_relevance,
         session=session,
     )
-    print("top candidates: ", candidates)
     authorized_document_ids = set(document_ids)
     results: list[RetrievedChunk] = []
     for candidate in candidates:
@@ -95,7 +139,10 @@ async def retrieve_document_context(
         relevance_score = 1.0 - candidate.distance
         if not math.isfinite(relevance_score):
             raise QueryEmbeddingError("Vector search returned an invalid score")
-        if relevance_score < minimum_relevance:
+        if (
+            candidate.match_type == "semantic"
+            and relevance_score < minimum_relevance
+        ):
             continue
 
         results.append(
@@ -112,6 +159,17 @@ async def retrieve_document_context(
 
     results.sort(key=lambda result: (-result.relevance_score, str(result.chunk_id)))
     return results[:result_limit]
+
+
+def _keyword_terms(query: str) -> list[str]:
+    terms = re.findall(r"[^\W_]+", query.casefold())
+    return list(
+        dict.fromkeys(
+            term
+            for term in terms
+            if len(term) >= 3 and term not in _KEYWORD_STOP_WORDS
+        )
+    )[:8]
 
 
 async def _embed_query(query: str) -> list[float]:

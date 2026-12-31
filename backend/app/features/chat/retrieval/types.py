@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 
@@ -12,6 +12,7 @@ class RetrievalCandidate:
     metadata: dict[str, Any]
     document_title: str
     distance: float
+    match_type: Literal["semantic", "keyword"] = "semantic"
 
 
 @dataclass(frozen=True)

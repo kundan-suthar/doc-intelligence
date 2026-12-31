@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.features.chat.model import (
@@ -151,6 +151,7 @@ async def search_relevant_chunks(
     user_id: UUID,
     document_ids: list[UUID],
     query_embedding: list[float],
+    keyword_terms: list[str],
     top_k: int,
     relevance_threshold: float,
     session: AsyncSession,
@@ -170,30 +171,52 @@ async def search_relevant_chunks(
             Conversation.user_id == user_id,
         )
     )
+    candidate_columns = (
+        DocumentChunk.id.label("chunk_id"),
+        DocumentChunk.document_id,
+        DocumentChunk.page_number,
+        DocumentChunk.content,
+        DocumentChunk.chunk_metadata,
+        Document.title.label("document_title"),
+        distance.label("distance"),
+    )
+    authorized_chunk_filters = (
+        DocumentChunk.document_id.in_(document_ids),
+        DocumentChunk.document_id.in_(linked_document_ids),
+        Document.user_id == user_id,
+        Document.status == DocumentStatus.AVAILABLE.value,
+        DocumentChunk.embedding.is_not(None),
+    )
     statement = (
-        select(
-            DocumentChunk.id.label("chunk_id"),
-            DocumentChunk.document_id,
-            DocumentChunk.page_number,
-            DocumentChunk.content,
-            DocumentChunk.chunk_metadata,
-            Document.title.label("document_title"),
-            distance.label("distance"),
-        )
+        select(*candidate_columns)
         .join(Document, Document.id == DocumentChunk.document_id)
         .where(
-            DocumentChunk.document_id.in_(document_ids),
-            DocumentChunk.document_id.in_(linked_document_ids),
-            Document.user_id == user_id,
-            Document.status == DocumentStatus.AVAILABLE.value,
-            DocumentChunk.embedding.is_not(None),
+            *authorized_chunk_filters,
             distance <= 1.0 - relevance_threshold,
         )
         .order_by(distance.asc(), DocumentChunk.id.asc())
         .limit(top_k)
     )
     rows = (await session.execute(statement)).all()
-    print('rows' ,rows)
+    match_type = "semantic"
+
+    if not rows and keyword_terms:
+        keyword_matches = or_(
+            *(
+                DocumentChunk.content.ilike(f"%{term}%")
+                for term in keyword_terms
+            )
+        )
+        fallback_statement = (
+            select(*candidate_columns)
+            .join(Document, Document.id == DocumentChunk.document_id)
+            .where(*authorized_chunk_filters, keyword_matches)
+            .order_by(distance.asc(), DocumentChunk.id.asc())
+            .limit(top_k)
+        )
+        rows = (await session.execute(fallback_statement)).all()
+        match_type = "keyword"
+
     return [
         RetrievalCandidate(
             chunk_id=row.chunk_id,
@@ -203,6 +226,7 @@ async def search_relevant_chunks(
             metadata=dict(row.chunk_metadata or {}),
             document_title=row.document_title,
             distance=float(row.distance),
+            match_type=match_type,
         )
         for row in rows
     ]

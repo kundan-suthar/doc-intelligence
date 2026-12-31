@@ -1,4 +1,5 @@
 import uuid
+from datetime import datetime
 
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
@@ -25,6 +26,20 @@ class DocumentSummary(BaseModel):
     title: str = Field(
         description="Create a title for converstation based on given document."
     )
+
+class DocumentListItem(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    filename: str
+    title: str
+    status: str
+    synopsis: str
+    faqs: list[str]
+    page_count: int | None
+    created_at: datetime
+    pdf_url: str
+
 
 class DocumentStatus(BaseModel):
     status:str = Field(

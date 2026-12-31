@@ -8,6 +8,8 @@ EMBEDDING_DIMENSIONS = 1024
 embeddings = BedrockEmbeddings(
     model_id="amazon.titan-embed-text-v2:0",
     region_name="ap-south-1",
+    aws_access_key_id=settings.S3_ACCESS_KEY,
+    aws_secret_access_key=settings.S3_SECRET_KEY,
     model_kwargs={
         "dimensions": EMBEDDING_DIMENSIONS,
         "normalize": True,

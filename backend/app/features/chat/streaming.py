@@ -8,6 +8,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Literal, Protocol
 from uuid import UUID, uuid4
 
+import anyio
 from botocore.exceptions import (
     BotoCoreError,
     ClientError,
@@ -157,14 +158,17 @@ async def stream_conversation_response(
         )
     except asyncio.CancelledError:
         if assistant_message_persisted:
-            await _persist_failed_message(
-                session_factory=session_factory,
-                message_id=message_id,
-                partial_answer="".join(answer_parts),
-                model_name=model_name,
-                input_tokens=input_tokens,
-                output_tokens=output_tokens,
-            )
+            # The client has disconnected, so without a shield this save would
+            # be cancelled too and the partial answer lost.
+            with anyio.CancelScope(shield=True):
+                await _persist_failed_message(
+                    session_factory=session_factory,
+                    message_id=message_id,
+                    partial_answer="".join(answer_parts),
+                    model_name=model_name,
+                    input_tokens=input_tokens,
+                    output_tokens=output_tokens,
+                )
         raise
     except Exception as error:
         logger.exception("Conversation generation failed")
@@ -190,6 +194,7 @@ async def stream_conversation_response(
                 document_id=citation.document_id,
                 document_title=citation.document_title,
                 page_number=citation.page_number,
+                text=citation.text,
                 metadata=citation.metadata,
             )
         )
@@ -274,6 +279,7 @@ async def _persist_completed_message(
                     id=citation_id,
                     message_id=message_id,
                     chunk_id=citation.chunk_id,
+                    source_id=citation.source_id,
                     page_number=citation.page_number,
                 )
             )

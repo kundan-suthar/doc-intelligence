@@ -1,16 +1,17 @@
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.features.chat.model import (
     Conversation,
     ConversationDocument,
     Message,
+    MessageCitation,
     MessageRole,
     MessageStatus,
 )
-from app.features.chat.retrieval.types import RetrievalCandidate
+from app.features.chat.retrieval.types import RetrievalCandidate, RetrievedChunk
 from app.features.documents.models import (
     Document,
     DocumentChunk,
@@ -83,6 +84,59 @@ async def create_conversation(
     return conversation
 
 
+async def list_document_conversations(
+    document_id: UUID,
+    user_id: UUID,
+    session: AsyncSession,
+) -> list[Conversation]:
+    """Return the user's conversations about a document, latest first."""
+    statement = (
+        select(Conversation)
+        .join(
+            ConversationDocument,
+            ConversationDocument.conversation_id == Conversation.id,
+        )
+        .where(
+            ConversationDocument.document_id == document_id,
+            Conversation.user_id == user_id,
+        )
+        .order_by(Conversation.updated_at.desc(), Conversation.id)
+    )
+    return list((await session.scalars(statement)).all())
+
+
+async def list_conversation_messages(
+    conversation_id: UUID,
+    user_id: UUID,
+    session: AsyncSession,
+) -> list[tuple[Message, list[tuple[MessageCitation, str]]]]:
+    """Return an owned conversation's messages, oldest first.
+
+    Each comes with its citations and the document text they refer to.
+    """
+    await _get_owned_conversation(conversation_id, user_id, session)
+    messages = (
+        await session.scalars(
+            select(Message)
+            .where(Message.conversation_id == conversation_id)
+            .order_by(Message.created_at, Message.id)
+        )
+    ).all()
+    citations: dict[UUID, list[tuple[MessageCitation, str]]] = {
+        message.id: [] for message in messages
+    }
+    rows = await session.execute(
+        select(MessageCitation, DocumentChunk.content)
+        .join(Message, Message.id == MessageCitation.message_id)
+        .join(DocumentChunk, DocumentChunk.id == MessageCitation.chunk_id)
+        .where(Message.conversation_id == conversation_id)
+        .order_by(MessageCitation.source_id)
+    )
+    for citation, text in rows:
+        citations[citation.message_id].append((citation, text))
+    return [(message, citations[message.id]) for message in messages]
+
+
 async def get_available_conversation_document_ids(
     conversation_id: UUID,
     user_id: UUID,
@@ -145,12 +199,73 @@ async def get_recent_conversation_messages(
     return list(reversed(result.scalars().all()))
 
 
+async def get_documents_size(
+    *,
+    document_ids: list[UUID],
+    user_id: UUID,
+    session: AsyncSession,
+) -> tuple[int, int]:
+    """Return how many chunks the user's documents have, and their total characters."""
+    chunk_count, characters = (
+        await session.execute(
+            select(
+                func.count(DocumentChunk.id),
+                func.coalesce(func.sum(func.length(DocumentChunk.content)), 0),
+            )
+            .join(Document, Document.id == DocumentChunk.document_id)
+            .where(
+                DocumentChunk.document_id.in_(document_ids),
+                Document.user_id == user_id,
+            )
+        )
+    ).one()
+    return chunk_count, characters
+
+
+async def get_all_chunks(
+    *,
+    document_ids: list[UUID],
+    user_id: UUID,
+    session: AsyncSession,
+) -> list[RetrievedChunk]:
+    """Return every chunk of the user's documents, in reading order."""
+    rows = await session.execute(
+        select(
+            DocumentChunk.id,
+            DocumentChunk.document_id,
+            DocumentChunk.page_number,
+            DocumentChunk.content,
+            DocumentChunk.chunk_metadata,
+            Document.title,
+        )
+        .join(Document, Document.id == DocumentChunk.document_id)
+        .where(
+            DocumentChunk.document_id.in_(document_ids),
+            Document.user_id == user_id,
+        )
+        .order_by(DocumentChunk.document_id, DocumentChunk.chunk_index)
+    )
+    return [
+        RetrievedChunk(
+            chunk_id=row.id,
+            document_id=row.document_id,
+            page_number=row.page_number,
+            content=row.content,
+            metadata=dict(row.chunk_metadata or {}),
+            document_title=row.title,
+            relevance_score=1.0,
+        )
+        for row in rows
+    ]
+
+
 async def search_relevant_chunks(
     *,
     conversation_id: UUID,
     user_id: UUID,
     document_ids: list[UUID],
     query_embedding: list[float],
+    keyword_terms: list[str],
     top_k: int,
     relevance_threshold: float,
     session: AsyncSession,
@@ -170,30 +285,52 @@ async def search_relevant_chunks(
             Conversation.user_id == user_id,
         )
     )
+    candidate_columns = (
+        DocumentChunk.id.label("chunk_id"),
+        DocumentChunk.document_id,
+        DocumentChunk.page_number,
+        DocumentChunk.content,
+        DocumentChunk.chunk_metadata,
+        Document.title.label("document_title"),
+        distance.label("distance"),
+    )
+    authorized_chunk_filters = (
+        DocumentChunk.document_id.in_(document_ids),
+        DocumentChunk.document_id.in_(linked_document_ids),
+        Document.user_id == user_id,
+        Document.status == DocumentStatus.AVAILABLE.value,
+        DocumentChunk.embedding.is_not(None),
+    )
     statement = (
-        select(
-            DocumentChunk.id.label("chunk_id"),
-            DocumentChunk.document_id,
-            DocumentChunk.page_number,
-            DocumentChunk.content,
-            DocumentChunk.chunk_metadata,
-            Document.title.label("document_title"),
-            distance.label("distance"),
-        )
+        select(*candidate_columns)
         .join(Document, Document.id == DocumentChunk.document_id)
         .where(
-            DocumentChunk.document_id.in_(document_ids),
-            DocumentChunk.document_id.in_(linked_document_ids),
-            Document.user_id == user_id,
-            Document.status == DocumentStatus.AVAILABLE.value,
-            DocumentChunk.embedding.is_not(None),
+            *authorized_chunk_filters,
             distance <= 1.0 - relevance_threshold,
         )
         .order_by(distance.asc(), DocumentChunk.id.asc())
         .limit(top_k)
     )
     rows = (await session.execute(statement)).all()
-    print('rows' ,rows)
+    match_type = "semantic"
+
+    if not rows and keyword_terms:
+        keyword_matches = or_(
+            *(
+                DocumentChunk.content.ilike(f"%{term}%")
+                for term in keyword_terms
+            )
+        )
+        fallback_statement = (
+            select(*candidate_columns)
+            .join(Document, Document.id == DocumentChunk.document_id)
+            .where(*authorized_chunk_filters, keyword_matches)
+            .order_by(distance.asc(), DocumentChunk.id.asc())
+            .limit(top_k)
+        )
+        rows = (await session.execute(fallback_statement)).all()
+        match_type = "keyword"
+
     return [
         RetrievalCandidate(
             chunk_id=row.chunk_id,
@@ -203,6 +340,7 @@ async def search_relevant_chunks(
             metadata=dict(row.chunk_metadata or {}),
             document_title=row.document_title,
             distance=float(row.distance),
+            match_type=match_type,
         )
         for row in rows
     ]

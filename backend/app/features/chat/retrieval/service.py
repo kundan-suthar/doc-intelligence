@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import math
+import re
 from uuid import UUID
 
 from botocore.exceptions import (
@@ -20,6 +21,55 @@ from app.features.documents.ingestion.embeddings import (
 )
 
 logger = logging.getLogger(__name__)
+
+_KEYWORD_STOP_WORDS = {
+    "a",
+    "an",
+    "and",
+    "are",
+    "as",
+    "at",
+    "be",
+    "by",
+    "can",
+    "could",
+    "did",
+    "do",
+    "does",
+    "for",
+    "from",
+    "how",
+    "i",
+    "in",
+    "is",
+    "it",
+    "me",
+    "of",
+    "on",
+    "or",
+    "please",
+    "show",
+    "tell",
+    "that",
+    "the",
+    "this",
+    "to",
+    "was",
+    "what",
+    "when",
+    "where",
+    "which",
+    "who",
+    "why",
+    "with",
+    "would",
+    "document",
+}
+
+# What each chunk adds to the prompt besides its text: source ID, title, page.
+_CHUNK_OVERHEAD_CHARS = 200
+# The rest of the budget is for the instructions, question and conversation.
+_WHOLE_DOCUMENT_BUDGET_SHARE = 0.6
 
 RATE_LIMIT_ERROR_CODES = {
     "ProvisionedThroughputExceededException",
@@ -54,7 +104,11 @@ async def retrieve_document_context(
     top_k: int | None = None,
     relevance_threshold: float | None = None,
 ) -> list[RetrievedChunk]:
-    """Retrieve relevant chunks only from documents linked to an owned conversation."""
+    """Return the evidence for a question from an owned conversation's documents.
+
+    Short documents are returned whole: an answer often depends on passages that
+    don't resemble the question. Longer ones are searched.
+    """
     result_limit = settings.RETRIEVAL_TOP_K if top_k is None else top_k
     minimum_relevance = (
         settings.RETRIEVAL_RELEVANCE_THRESHOLD
@@ -73,7 +127,13 @@ async def retrieve_document_context(
         user_id=user_id,
         session=session,
     )
-    print("related docs:", document_ids)
+    if await _fits_in_prompt(document_ids, user_id, session):
+        return await repository.get_all_chunks(
+            document_ids=document_ids,
+            user_id=user_id,
+            session=session,
+        )
+
     query_embedding = await _embed_query(query)
 
     candidates = await repository.search_relevant_chunks(
@@ -81,11 +141,11 @@ async def retrieve_document_context(
         user_id=user_id,
         document_ids=document_ids,
         query_embedding=query_embedding,
+        keyword_terms=_keyword_terms(query),
         top_k=result_limit,
         relevance_threshold=minimum_relevance,
         session=session,
     )
-    print("top candidates: ", candidates)
     authorized_document_ids = set(document_ids)
     results: list[RetrievedChunk] = []
     for candidate in candidates:
@@ -95,7 +155,10 @@ async def retrieve_document_context(
         relevance_score = 1.0 - candidate.distance
         if not math.isfinite(relevance_score):
             raise QueryEmbeddingError("Vector search returned an invalid score")
-        if relevance_score < minimum_relevance:
+        if (
+            candidate.match_type == "semantic"
+            and relevance_score < minimum_relevance
+        ):
             continue
 
         results.append(
@@ -112,6 +175,37 @@ async def retrieve_document_context(
 
     results.sort(key=lambda result: (-result.relevance_score, str(result.chunk_id)))
     return results[:result_limit]
+
+
+async def _fits_in_prompt(
+    document_ids: list[UUID],
+    user_id: UUID,
+    session: AsyncSession,
+) -> bool:
+    max_tokens = min(
+        settings.WHOLE_DOCUMENT_MAX_TOKENS,
+        settings.PROMPT_TOKEN_BUDGET * _WHOLE_DOCUMENT_BUDGET_SHARE,
+    )
+    if max_tokens <= 0:
+        return False
+    chunk_count, characters = await repository.get_documents_size(
+        document_ids=document_ids,
+        user_id=user_id,
+        session=session,
+    )
+    characters += chunk_count * _CHUNK_OVERHEAD_CHARS
+    return chunk_count > 0 and characters <= max_tokens * settings.PROMPT_CHARS_PER_TOKEN
+
+
+def _keyword_terms(query: str) -> list[str]:
+    terms = re.findall(r"[^\W_]+", query.casefold())
+    return list(
+        dict.fromkeys(
+            term
+            for term in terms
+            if len(term) >= 3 and term not in _KEYWORD_STOP_WORDS
+        )
+    )[:8]
 
 
 async def _embed_query(query: str) -> list[float]:

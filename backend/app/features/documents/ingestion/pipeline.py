@@ -1,12 +1,24 @@
 import asyncio
+import logging
 from uuid import UUID
 
 # Ensure User metadata is registered before worker code loads Document.
 from app.features.auth import models as _auth_models
+from app.core.config import settings
 from app.core.worker_database import WorkerSessionLocal
-from app.features.documents.ingestion.chunking import create_chunks
+from app.features.documents.ingestion.chunking import (
+    create_chunks,
+    resolve_text_strategy,
+)
 from app.features.documents.ingestion.embeddings import embeddings
+from app.features.documents.ingestion.ocr import ocr_scanned_pages
 from app.features.documents.ingestion.pdf import extract_pages
+from app.features.documents.ingestion.profiling import profile_document
+from app.features.documents.ingestion.classification import (
+    DocumentType,
+    classify_document,
+)
+from app.features.documents.ingestion.strategies import select_chunking_strategy
 from app.features.documents.ingestion.document_summaries import generate_synopsis_and_faqs
 from app.features.documents.repository import (
     create_doc_chunk,
@@ -15,6 +27,9 @@ from app.features.documents.repository import (
 )
 from app.features.documents.models import DocumentStatus
 from app.features.documents.storage import s3
+
+logger = logging.getLogger(__name__)
+
 
 async def process_document_workflow(doc_id: str):
     document_id = UUID(doc_id)
@@ -60,11 +75,72 @@ async def process_document_workflow(doc_id: str):
             await session.commit()
 
             pdf_bytes = await s3.get(doc.storage_key)
-            data = await generate_synopsis_and_faqs(pdf_bytes)
             items = await asyncio.to_thread(extract_pages, pdf_bytes)
-            chunks = await asyncio.to_thread(create_chunks, items)
+            ocr_text = await asyncio.to_thread(ocr_scanned_pages, pdf_bytes, items)
+            profile = profile_document(
+                items,
+                filename=doc.filename,
+                mime_type=doc.mime_type,
+                page_count=doc.page_count,
+            )
+            classification = classify_document(profile, items)
+            strategy_config = select_chunking_strategy(profile, classification)
+            text_strategy = resolve_text_strategy(strategy_config)
+
+            logger.info(
+                "Document profile created",
+                extra={
+                    "document_format": profile.document_format,
+                    "page_count": profile.page_count,
+                    "character_count": profile.character_count,
+                    "heading_count": profile.heading_count,
+                    "table_count": profile.table_count,
+                    "has_scanned_pages": profile.has_scanned_pages,
+                    "has_repetitive_records": profile.has_repetitive_records,
+                    "extraction_reliable": profile.extraction_reliable,
+                },
+            )
+            logger.info(
+                "Document classified",
+                extra={
+                    "document_type": classification.document_type.value,
+                    "classification_confidence": classification.confidence,
+                    "classification_reasons": list(classification.reasons),
+                },
+            )
+            logger.info(
+                "Chunking strategy selected",
+                extra={
+                    "recommended_strategies": [
+                        strategy.value
+                        for strategy in strategy_config.recommended_strategies
+                    ],
+                    "fallback_strategy": strategy_config.fallback_strategy.value,
+                    "used_fallback": strategy_config.used_fallback,
+                    "text_strategy": text_strategy.value,
+                    "requires_ocr": strategy_config.requires_ocr,
+                },
+            )
+
+            # Reject unreadable documents before paying for any model call.
+            if (
+                not settings.OCR_ENABLED
+                and classification.document_type == DocumentType.SCANNED_DOCUMENT
+            ):
+                raise ValueError(
+                    "This PDF appears to be scanned images without readable text. "
+                    "Text recognition is turned off."
+                )
+
+            chunks = await asyncio.to_thread(
+                create_chunks,
+                items,
+                strategy_config,
+            )
             if not chunks:
-                raise ValueError("No extractable text (scanned PDF?)")
+                raise ValueError("No extractable text found in this PDF")
+
+            data = await generate_synopsis_and_faqs(pdf_bytes, ocr_text)
 
             # pop embed_text so it isn't stored in chunk_metadata
             texts = [c.metadata.pop("embed_text", c.page_content) for c in chunks]

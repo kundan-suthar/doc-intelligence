@@ -4,12 +4,12 @@ from app.features.documents.storage import s3
 from app.features.documents.tasks import process_document
 from io import BytesIO
 from pypdf import PdfReader
-from pypdf.errors import PdfReadError
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.features.documents.repository import create, get_doc_by_id, get_all_doc, delete_document, get_existing_document
-from app.features.documents.models import DocumentStatus
+from app.features.documents.repository import create, get_doc_by_id, get_all_doc, delete_document, delete_document_conversations, get_existing_document
+from app.features.documents.models import Document, DocumentStatus
+from app.features.documents.schemas import DocumentListItem
 import uuid 
 import hashlib
 import logging
@@ -24,6 +24,9 @@ class FileDoesNotExist(Exception):
 class FileAlreadyExists(Exception):
     """Raised when document dont belong to current User"""
 
+class InvalidPdf(ValueError):
+    """Raised when an uploaded PDF cannot be processed"""
+
 PDF_MAGIC = b"%PDF-"
 
 async def calculate_file_hash(file:bytes) -> str:
@@ -34,15 +37,17 @@ async def calculate_file_hash(file:bytes) -> str:
 def validate_pdf(file_data: bytes) -> int:
     try:
         reader = PdfReader(BytesIO(file_data), strict=True)
+        # Counting the pages of an encrypted PDF fails, so check this first.
+        if reader.is_encrypted:
+            raise InvalidPdf("Encrypted PDFs are not supported")
         page_count = len(reader.pages)
-    except PdfReadError as error:
-        raise ValueError("Invalid or corrupted PDF") from error
+    except InvalidPdf:
+        raise
+    except Exception as error:  # malformed files raise many exception types
+        raise InvalidPdf("Invalid or corrupted PDF") from error
 
     if page_count == 0:
-        raise ValueError("PDF contains no pages")
-
-    if reader.is_encrypted:
-        raise ValueError("Encrypted PDFs are not supported")
+        raise InvalidPdf("PDF contains no pages")
 
     return page_count
 
@@ -72,10 +77,14 @@ async def upload_pdf(
         filename: str, 
         mime_type: str,
         file_size:int
-        ) -> str:
+        ) -> Document:
     key =  s3.build_key(user.id)
     sha_file = await calculate_file_hash(file=file)
-    existing_document = await get_existing_document(session=session,sha256=sha_file)
+    existing_document = await get_existing_document(
+        session=session,
+        user_id=user.id,
+        sha256=sha_file,
+    )
     if existing_document:
         raise FileAlreadyExists("this file already exists in knowledge base.")
     upload_attempted = False
@@ -132,17 +141,42 @@ async def get_pdf(
     return await s3.get_doc_url(doc.storage_key)
 
 
+async def get_pdf_file(
+    session: AsyncSession,
+    document_id: uuid.UUID,
+    user_id: uuid.UUID,
+) -> bytes:
+    doc = await get_doc_by_id(session=session, doc_id=document_id)
+    if doc is None:
+        raise FileDoesNotExist("Document not found")
+    if doc.user_id != user_id:
+        raise FileDoesNotBelong("Document does not belong to this user")
+    return await s3.get(doc.storage_key)
+
+
 
 
 async def get_all_pdf(
     session: AsyncSession,
     user_id: uuid.UUID,
-) -> list[dict[str, uuid.UUID | str]]:
+) -> list[DocumentListItem]:
     docs = await get_all_doc(session=session, user_id=user_id)
-    files: list[dict[str, uuid.UUID | str]] = []
+    files: list[DocumentListItem] = []
     for doc in docs:
         file_url = await s3.get_doc_url(doc.storage_key)
-        files.append({"id": doc.id, "pdf_url": file_url})
+        files.append(
+            DocumentListItem(
+                id=doc.id,
+                filename=doc.filename,
+                title=doc.title,
+                status=doc.status,
+                synopsis=doc.synopsis,
+                faqs=doc.faqs,
+                page_count=doc.page_count,
+                created_at=doc.created_at,
+                pdf_url=file_url,
+            )
+        )
     return files
 
 async def delete_document_by_id(
@@ -163,6 +197,11 @@ async def delete_document_by_id(
     try:
 
         await s3.delete(doc.storage_key)
+        await delete_document_conversations(
+            session=session,
+            doc_id=document_id,
+            user_id=user_id,
+        )
         deleted = await delete_document(
             session=session,
             doc_id=document_id,

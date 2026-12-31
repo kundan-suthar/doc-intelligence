@@ -19,6 +19,10 @@ class Settings(BaseSettings):
     EMBEDDING_CONNECT_TIMEOUT_SECONDS: float = Field(default=5, gt=0)
     EMBEDDING_READ_TIMEOUT_SECONDS: float = Field(default=15, gt=0)
     EMBEDDING_MAX_ATTEMPTS: int = Field(default=3, ge=1, le=5)
+    OCR_ENABLED: bool = True
+    OCR_MAX_PAGES: int = Field(default=50, ge=1)
+    OCR_CONNECT_TIMEOUT_SECONDS: float = Field(default=5, gt=0)
+    OCR_READ_TIMEOUT_SECONDS: float = Field(default=30, gt=0)
     CONVERSATION_HISTORY_LIMIT: int = Field(default=12, ge=0, le=100)
     PROMPT_TOKEN_BUDGET: int = Field(default=6000, gt=0)
     PROMPT_CHARS_PER_TOKEN: float = Field(default=3.0, gt=0)

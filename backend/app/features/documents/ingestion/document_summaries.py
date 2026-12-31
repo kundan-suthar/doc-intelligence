@@ -9,6 +9,8 @@ from app.features.documents.schemas import DocumentSummary
 llm = ChatBedrockConverse(
     model="apac.amazon.nova-pro-v1:0",
     region_name="ap-south-1",
+    aws_access_key_id=settings.S3_ACCESS_KEY,
+    aws_secret_access_key=settings.S3_SECRET_KEY,
     temperature=0.2,
     max_tokens=1000,
     config=Config(
@@ -22,7 +24,12 @@ llm = ChatBedrockConverse(
 
 
 
-async def generate_synopsis_and_faqs(pdf_bytes):
+async def generate_synopsis_and_faqs(
+    pdf_bytes: bytes,
+    ocr_text: dict[int, str] | None = None,
+):
+    """Summarise the PDF, using ocr_text (by page number) for scanned pages."""
+    ocr_text = ocr_text or {}
     reader = PdfReader(io.BytesIO(pdf_bytes))
 
     total_pages = len(reader.pages)
@@ -42,7 +49,11 @@ async def generate_synopsis_and_faqs(pdf_bytes):
     extracted_text = []
 
     for page_num in selected_pages:
-        text = reader.pages[page_num].extract_text() or ""
+        text = (
+            ocr_text.get(page_num + 1)
+            or reader.pages[page_num].extract_text()
+            or ""
+        )
 
         extracted_text.append(
             f"Page {page_num + 1}:\n{text}"

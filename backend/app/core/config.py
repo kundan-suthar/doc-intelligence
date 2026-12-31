@@ -20,6 +20,7 @@ class Settings(BaseSettings):
     EMBEDDING_CONNECT_TIMEOUT_SECONDS: float = Field(default=5, gt=0)
     EMBEDDING_READ_TIMEOUT_SECONDS: float = Field(default=15, gt=0)
     EMBEDDING_MAX_ATTEMPTS: int = Field(default=3, ge=1, le=5)
+    EMBEDDING_CALLS_PER_MINUTE: int = Field(default=600, ge=1)
     OCR_ENABLED: bool = True
     OCR_MAX_PAGES: int = Field(default=50, ge=1)
     OCR_CONNECT_TIMEOUT_SECONDS: float = Field(default=5, gt=0)

@@ -7,7 +7,7 @@ import { TopBar } from './components/TopBar'
 import { Workspace } from './components/Workspace'
 import * as api from './lib/api'
 import { parseRoute, routeHash, type Route } from './lib/route'
-import type { Doc, User } from './lib/types'
+import type { Conversation, Doc, User } from './lib/types'
 import { useConversations } from './useConversations'
 import { useDocuments } from './useDocuments'
 
@@ -29,6 +29,7 @@ export function App() {
   const [uploadError, setUploadError] = useState<string | null>(null)
   const [sidebarOpen, setSidebarOpen] = useState(() => innerWidth > 900)
   const [deleting, setDeleting] = useState<Doc | null>(null)
+  const [deletingChat, setDeletingChat] = useState<Conversation | null>(null)
   const { docs, error, refresh, upload, remove } = useDocuments(user?.id ?? null)
   const chats = useConversations(user?.id ?? null)
 
@@ -38,6 +39,7 @@ export function App() {
     setPendingFile(null)
     setUploadError(null)
     setDeleting(null)
+    setDeletingChat(null)
     openDoc(null)
   }, [])
 
@@ -180,6 +182,7 @@ export function App() {
               closeSidebarOnPhone()
             }}
             onDelete={setDeleting}
+            onDeleteChat={setDeletingChat}
             onSignIn={() => setAuthReason('')}
           />
         </>
@@ -200,14 +203,30 @@ export function App() {
       )}
       {deleting && (
         <DeleteDialog
-          doc={deleting}
+          kind="PDF"
           onClose={() => setDeleting(null)}
           onConfirm={async () => {
             await remove(deleting.id)
             chats.forgetDocument(deleting.id)
             if (deleting.id === activeId) openDoc(null)
           }}
-        />
+        >
+          “{deleting.name}” and its chats will be removed. This can’t be undone.
+        </DeleteDialog>
+      )}
+      {deletingChat && (
+        <DeleteDialog
+          kind="chat"
+          onClose={() => setDeletingChat(null)}
+          onConfirm={async () => {
+            await chats.remove(deletingChat.id)
+            if (deletingChat.id === chatId)
+              redirect({ docId: deletingChat.documentId, chat: 'new' })
+          }}
+        >
+          “{deletingChat.title}” and its answers will be removed. The PDF stays. This can’t be
+          undone.
+        </DeleteDialog>
       )}
     </div>
   )

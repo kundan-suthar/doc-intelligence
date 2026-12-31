@@ -134,6 +134,15 @@ export async function listConversations(): Promise<Conversation[]> {
   return items.map((item) => toConversation(item, item.document_id))
 }
 
+export async function deleteConversation(id: string): Promise<void> {
+  try {
+    await request(`/chat/conversations/${id}`, { method: 'DELETE' })
+  } catch (error) {
+    // Already deleted, for example in another tab.
+    if (!(error instanceof ApiError && error.status === 404)) throw error
+  }
+}
+
 export interface SavedMessage {
   id: string
   role: 'user' | 'assistant'

@@ -1,14 +1,15 @@
-import { useState } from 'react'
-import type { Doc } from '../lib/types'
+import { useState, type ReactNode } from 'react'
 import { Modal } from './Modal'
 
 interface Props {
-  doc: Doc
+  /** What is deleted, e.g. "PDF". */
+  kind: string
+  children: ReactNode
   onConfirm: () => Promise<void>
   onClose: () => void
 }
 
-export function DeleteDialog({ doc, onConfirm, onClose }: Props) {
+export function DeleteDialog({ kind, children, onConfirm, onClose }: Props) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -25,10 +26,8 @@ export function DeleteDialog({ doc, onConfirm, onClose }: Props) {
   }
 
   return (
-    <Modal title="Delete this PDF?" onClose={onClose}>
-      <p className="muted">
-        “{doc.name}” and its chat will be removed. This can’t be undone.
-      </p>
+    <Modal title={`Delete this ${kind}?`} onClose={onClose}>
+      <p className="muted">{children}</p>
       {error && (
         <p className="error" role="alert">
           {error}
@@ -39,7 +38,7 @@ export function DeleteDialog({ doc, onConfirm, onClose }: Props) {
           Keep it
         </button>
         <button type="button" className="button danger" disabled={busy} onClick={confirm}>
-          {busy ? 'Deleting…' : 'Delete PDF'}
+          {busy ? 'Deleting…' : `Delete ${kind}`}
         </button>
       </div>
     </Modal>

@@ -15,6 +15,7 @@ interface Props {
   onRetry: () => void
   onOpen: (id: string) => void
   onDelete: (doc: Doc) => void
+  onDeleteChat: (chat: Conversation) => void
   onSignIn: () => void
 }
 
@@ -36,7 +37,8 @@ function LoadError({ message, onRetry }: { message: string; onRetry: () => void 
   )
 }
 
-function Chats({ docs, chats, chatsError, activeChatId, onRetryChats, onOpenChat }: Props) {
+function Chats(props: Props) {
+  const { docs, chats, chatsError, activeChatId, onRetryChats, onOpenChat, onDeleteChat } = props
   if (chatsError && !chats) return <LoadError message={chatsError} onRetry={onRetryChats} />
   if (!chats) return <p className="sidebar-note">Loading…</p>
   if (chats.length === 0)
@@ -57,6 +59,14 @@ function Chats({ docs, chats, chatsError, activeChatId, onRetryChats, onOpenChat
               {chat.title}
               <small>{docs?.find((doc) => doc.id === chat.documentId)?.name}</small>
             </span>
+          </button>
+          <button
+            type="button"
+            className="icon-button"
+            aria-label={`Delete chat ${chat.title}`}
+            onClick={() => onDeleteChat(chat)}
+          >
+            <Trash2 size={15} />
           </button>
         </li>
       ))}

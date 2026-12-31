@@ -33,6 +33,12 @@ export function useConversations(userId: string | null) {
     setConversations((current) => [conversation, ...(current ?? [])])
   }, [])
 
+  const remove = useCallback(async (id: string) => {
+    await api.deleteConversation(id)
+    latestLoad.current++
+    setConversations((current) => current?.filter((chat) => chat.id !== id) ?? null)
+  }, [])
+
   /** The backend deletes a document's chats together with it. */
   const forgetDocument = useCallback((documentId: string) => {
     latestLoad.current++
@@ -41,5 +47,5 @@ export function useConversations(userId: string | null) {
     )
   }, [])
 
-  return { conversations, error, refresh, add, forgetDocument }
+  return { conversations, error, refresh, add, remove, forgetDocument }
 }

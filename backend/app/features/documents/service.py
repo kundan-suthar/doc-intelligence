@@ -7,7 +7,7 @@ from pypdf import PdfReader
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.features.documents.repository import create, get_doc_by_id, get_all_doc, delete_document, delete_document_conversations, get_existing_document
+from app.features.documents.repository import create, get_doc_by_id, get_all_doc, delete_document, delete_document_conversations, get_existing_document, get_failed_document
 from app.features.documents.models import Document, DocumentStatus
 from app.features.documents.schemas import DocumentListItem
 import uuid 
@@ -89,17 +89,25 @@ async def upload_pdf(
         raise FileAlreadyExists("this file already exists in knowledge base.")
     upload_attempted = False
     page_count = validate_pdf(file)
-    doc = await create(
-                session=session, 
-                user_id=user.id, 
-                filename=filename,
-                storage_key=key,
-                mime_type=mime_type,
-                file_size=file_size,
-                sha256=sha_file,
-                page_count=page_count,
-                status=DocumentStatus.PENDING_UPLOAD.value
-                )
+    # Reuse a failed copy: chunks it already saved don't have to be embedded again.
+    doc = await get_failed_document(session=session, user_id=user.id, sha256=sha_file)
+    if doc is not None:
+        key = doc.storage_key
+        doc.filename = filename
+        doc.status = DocumentStatus.PENDING_UPLOAD.value
+        doc.error_message = None
+    else:
+        doc = await create(
+            session=session,
+            user_id=user.id,
+            filename=filename,
+            storage_key=key,
+            mime_type=mime_type,
+            file_size=file_size,
+            sha256=sha_file,
+            page_count=page_count,
+            status=DocumentStatus.PENDING_UPLOAD.value,
+        )
     await session.commit()
     
     try:

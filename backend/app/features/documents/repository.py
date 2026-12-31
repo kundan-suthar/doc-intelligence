@@ -58,6 +58,28 @@ async def get_existing_document(
     return (await session.execute(stmt)).scalar_one_or_none()
 
 
+async def get_failed_document(
+    session: AsyncSession,
+    user_id: UUID,
+    sha256: str,
+) -> Document | None:
+    """Return the latest failed copy, locked so only one upload can reuse it."""
+    stmt = (
+        select(Document)
+        .where(
+            Document.user_id == user_id,
+            Document.sha256 == sha256,
+            Document.status == DocumentState.FAILED.value,
+        )
+        .order_by(Document.created_at.desc())
+        .limit(1)
+        .with_for_update()
+    )
+    return (await session.execute(stmt)).scalar_one_or_none()
+    
+
+
+    
 async def get_doc_by_id(
     session: AsyncSession,
     doc_id: UUID,

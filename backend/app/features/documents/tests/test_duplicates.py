@@ -1,8 +1,8 @@
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import insert, text
+from sqlalchemy import insert, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.dialects.postgresql import JSONB
@@ -25,7 +25,7 @@ async def session():
         await connection.run_sync(Document.__table__.create)
         # SQLite ignores the index's postgresql_where and would cover every status.
         await connection.execute(text("DROP INDEX uq_user_content_available"))
-    async with AsyncSession(engine) as db_session:
+    async with AsyncSession(engine, expire_on_commit=False) as db_session:
         yield db_session
     await engine.dispose()
 
@@ -73,3 +73,22 @@ async def test_upload_checks_duplicates_for_the_uploading_user(monkeypatch):
         await service.upload_pdf(b"x", user, AsyncMock(), "a.pdf", "application/pdf", 1)
 
     assert lookup.await_args.kwargs["user_id"] == user.id
+
+
+async def test_uploading_a_failed_pdf_again_reuses_its_entry(session, monkeypatch):
+    user = User(id=uuid4())
+    await _add(session, user.id, DocumentStatus.FAILED)
+    await _add(session, uuid4(), DocumentStatus.FAILED)
+    upload, queue = AsyncMock(), MagicMock()
+    monkeypatch.setattr(service, "calculate_file_hash", AsyncMock(return_value="hash"))
+    monkeypatch.setattr(service, "validate_pdf", lambda _: 1)
+    monkeypatch.setattr(service.s3, "upload", upload)
+    monkeypatch.setattr(service.process_document, "delay", queue)
+
+    doc = await service.upload_pdf(b"x", user, session, "b.pdf", "application/pdf", 1)
+
+    documents = (await session.scalars(select(Document))).all()
+    assert len(documents) == 2
+    assert (doc.user_id, doc.status, doc.filename) == (user.id, "queued", "b.pdf")
+    assert upload.await_args.args[0] == "k"
+    queue.assert_called_once_with(str(doc.id))

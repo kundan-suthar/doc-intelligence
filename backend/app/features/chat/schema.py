@@ -23,6 +23,10 @@ class ConversationRead(BaseModel):
     updated_at: datetime
 
 
+class ConversationListItem(ConversationRead):
+    document_id: UUID
+
+
 class CitationRead(BaseModel):
     source_id: str | None
     page_number: int | None

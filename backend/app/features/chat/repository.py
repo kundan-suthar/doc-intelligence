@@ -84,25 +84,32 @@ async def create_conversation(
     return conversation
 
 
-async def list_document_conversations(
-    document_id: UUID,
+async def list_conversations(
     user_id: UUID,
     session: AsyncSession,
-) -> list[Conversation]:
-    """Return the user's conversations about a document, latest first."""
-    statement = (
-        select(Conversation)
-        .join(
-            ConversationDocument,
-            ConversationDocument.conversation_id == Conversation.id,
-        )
-        .where(
-            ConversationDocument.document_id == document_id,
-            Conversation.user_id == user_id,
-        )
+    document_id: UUID | None = None,
+) -> list[tuple[Conversation, UUID]]:
+    """Return the user's conversations with their document's id, latest first.
+
+    Give document_id to list only the conversations about that document.
+    """
+    links = select(ConversationDocument.document_id).where(
+        ConversationDocument.conversation_id == Conversation.id
+    )
+    if document_id is not None:
+        links = links.where(ConversationDocument.document_id == document_id)
+    # One document each, so a conversation about several is listed once.
+    first_document_id = (
+        links.order_by(ConversationDocument.created_at, ConversationDocument.document_id)
+        .limit(1)
+        .scalar_subquery()
+    )
+    rows = await session.execute(
+        select(Conversation, first_document_id)
+        .where(Conversation.user_id == user_id, links.exists())
         .order_by(Conversation.updated_at.desc(), Conversation.id)
     )
-    return list((await session.scalars(statement)).all())
+    return [(conversation, linked_id) for conversation, linked_id in rows]
 
 
 async def list_conversation_messages(

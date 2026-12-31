@@ -157,6 +157,23 @@ async def test_conversations_are_listed_per_document_latest_first(client, sessio
     assert as_stranger.json() == []
 
 
+async def test_all_own_conversations_are_listed_once_with_their_document(client, session):
+    document = await _document(session, client.user)
+    other = await _document(session, client.user)
+    stranger = await _user(session)
+    await _conversation(session, client.user, document, title="old", age=1)
+    await _conversation(session, client.user, other, title="new")
+    await _conversation(session, client.user, document, other, title="shared", age=2)
+    await _conversation(
+        session, stranger, await _document(session, stranger), title="not mine"
+    )
+
+    items = (await client.get("/chat/conversations")).json()
+
+    assert [item["title"] for item in items] == ["new", "old", "shared"]
+    assert [item["document_id"] for item in items[:2]] == [str(other.id), str(document.id)]
+
+
 async def test_messages_are_returned_in_order_with_citations(client, session):
     document = await _document(session, client.user)
     conversation = await _conversation(session, client.user, document)

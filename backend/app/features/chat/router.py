@@ -19,12 +19,13 @@ from app.features.chat.repository import (
     DocumentNotFound,
     DocumentNotReady,
     list_conversation_messages,
-    list_document_conversations,
+    list_conversations,
 )
 from app.features.chat.model import Conversation
 from app.features.chat.schema import (
     ChatQuery,
     CitationRead,
+    ConversationListItem,
     ConversationRead,
     MessageRead,
     StartChatRequest,
@@ -77,14 +78,24 @@ async def start_chat(
 
 
 
-@router.get("/conversations", response_model=list[ConversationRead])
+@router.get("/conversations")
 async def get_conversations(
-    document_id: UUID,
+    document_id: UUID | None = None,
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
-) -> list[Conversation]:
-    """List the user's conversations about a document, latest first."""
-    return await list_document_conversations(document_id, user.id, session)
+) -> list[ConversationListItem]:
+    """List the user's conversations, or only those about a document, latest first."""
+    conversations = await list_conversations(user.id, session, document_id)
+    return [
+        ConversationListItem(
+            id=conversation.id,
+            title=conversation.title,
+            created_at=conversation.created_at,
+            updated_at=conversation.updated_at,
+            document_id=linked_id,
+        )
+        for conversation, linked_id in conversations
+    ]
 
 
 @router.get("/conversations/{conversation_id}/messages")

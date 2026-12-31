@@ -141,6 +141,19 @@ async def get_pdf(
     return await s3.get_doc_url(doc.storage_key)
 
 
+async def get_pdf_file(
+    session: AsyncSession,
+    document_id: uuid.UUID,
+    user_id: uuid.UUID,
+) -> bytes:
+    doc = await get_doc_by_id(session=session, doc_id=document_id)
+    if doc is None:
+        raise FileDoesNotExist("Document not found")
+    if doc.user_id != user_id:
+        raise FileDoesNotBelong("Document does not belong to this user")
+    return await s3.get(doc.storage_key)
+
+
 
 
 async def get_all_pdf(

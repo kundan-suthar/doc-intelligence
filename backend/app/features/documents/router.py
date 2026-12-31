@@ -3,6 +3,7 @@ from app.features.documents.service import (
     read_validated_pdf, 
     upload_pdf, 
     get_pdf,
+    get_pdf_file,
     get_all_pdf, 
     delete_document_by_id,
     FileDoesNotBelong,
@@ -11,6 +12,7 @@ from app.features.documents.service import (
     InvalidPdf,
 )
 from app.features.documents.repository import get_doc_status
+from app.features.documents.storage import StorageError
 from app.features.documents.schemas import DocumentListItem
 from app.database import settings
 from app.database import get_session
@@ -76,6 +78,41 @@ async def get_doc(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=str(exc),
         ) from exc
+
+
+@router.get("/{document_id}/file", response_class=Response)
+async def get_doc_file(
+    document_id: uuid.UUID,
+    session: AsyncSession = Depends(get_session),
+    user: User = Depends(get_current_user),
+) -> Response:
+    """Return the PDF itself, so the web app needs no access to the bucket."""
+    try:
+        content = await get_pdf_file(
+            session=session,
+            document_id=document_id,
+            user_id=user.id,
+        )
+    except FileDoesNotBelong as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=str(exc),
+        ) from exc
+    except FileDoesNotExist as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+    except StorageError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="The PDF could not be loaded from storage",
+        ) from exc
+    return Response(
+        content=content,
+        media_type="application/pdf",
+        headers={"Cache-Control": "private, no-store"},
+    )
 
 
 @router.delete(

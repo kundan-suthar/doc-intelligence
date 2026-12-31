@@ -6,18 +6,23 @@ import { Sidebar } from './components/Sidebar'
 import { TopBar } from './components/TopBar'
 import { Workspace } from './components/Workspace'
 import * as api from './lib/api'
+import { parseRoute, routeHash, type Route } from './lib/route'
 import type { Doc, User } from './lib/types'
+import { useConversations } from './useConversations'
 import { useDocuments } from './useDocuments'
 
-const docIdFromHash = () => location.hash.match(/^#\/d\/([\w-]+)$/)?.[1] ?? null
-const openDoc = (id: string | null) => {
-  location.hash = id ? `#/d/${id}` : '#/'
+const go = (route: Route) => {
+  location.hash = routeHash(route)
 }
+/** Go without adding a step for the Back button. */
+const redirect = (route: Route) => location.replace(routeHash(route))
+const openDoc = (docId: string | null) => go({ docId, chat: null })
 
 export function App() {
   const [user, setUser] = useState<User | null>(null)
   const [checkingSession, setCheckingSession] = useState(api.hasToken)
-  const [activeId, setActiveId] = useState(docIdFromHash)
+  const [route, setRoute] = useState(() => parseRoute(location.hash))
+  const activeId = route.docId
   const [authReason, setAuthReason] = useState<string | null>(null)
   const [pendingFile, setPendingFile] = useState<File | null>(null)
   const [uploadingName, setUploadingName] = useState<string | null>(null)
@@ -25,6 +30,7 @@ export function App() {
   const [sidebarOpen, setSidebarOpen] = useState(() => innerWidth > 900)
   const [deleting, setDeleting] = useState<Doc | null>(null)
   const { docs, error, refresh, upload, remove } = useDocuments(user?.id ?? null)
+  const chats = useConversations(user?.id ?? null)
 
   const signOut = useCallback(() => {
     api.setToken(null)
@@ -36,7 +42,7 @@ export function App() {
   }, [])
 
   useEffect(() => {
-    const onHashChange = () => setActiveId(docIdFromHash())
+    const onHashChange = () => setRoute(parseRoute(location.hash))
     addEventListener('hashchange', onHashChange)
     return () => removeEventListener('hashchange', onHashChange)
   }, [])
@@ -101,6 +107,13 @@ export function App() {
   }
 
   const activeDoc = user ? docs?.find((doc) => doc.id === activeId) : undefined
+  // Opening a PDF by itself shows its latest chat.
+  const latestChatId = chats.conversations?.find((chat) => chat.documentId === activeId)?.id
+  const chatId = route.chat === 'new' ? null : (route.chat ?? latestChatId ?? null)
+  useEffect(() => {
+    if (activeId && !route.chat && latestChatId) redirect({ docId: activeId, chat: latestChatId })
+  }, [activeId, route.chat, latestChatId])
+
   const closeSidebarOnPhone = () => innerWidth <= 900 && setSidebarOpen(false)
 
   let main
@@ -111,6 +124,15 @@ export function App() {
       <Workspace
         key={activeDoc.id}
         doc={activeDoc}
+        chatId={chatId}
+        chatTitle={chats.conversations?.find((chat) => chat.id === chatId)?.title}
+        findingChat={!route.chat && !chats.conversations && !chats.error}
+        onNewChat={() => go({ docId: activeDoc.id, chat: 'new' })}
+        onChatStarted={(chat, stillOpen) => {
+          chats.add(chat)
+          if (stillOpen) redirect({ docId: chat.documentId, chat: chat.id })
+        }}
+        onChatChanged={chats.refresh}
         onDelete={() => setDeleting(activeDoc)}
       />
     )
@@ -144,6 +166,14 @@ export function App() {
             docs={docs}
             error={error}
             activeId={activeDoc?.id ?? null}
+            chats={chats.conversations}
+            chatsError={chats.error}
+            activeChatId={activeDoc ? chatId : null}
+            onRetryChats={chats.refresh}
+            onOpenChat={(chat) => {
+              go({ docId: chat.documentId, chat: chat.id })
+              closeSidebarOnPhone()
+            }}
             onRetry={refresh}
             onOpen={(id) => {
               openDoc(id)
@@ -174,6 +204,7 @@ export function App() {
           onClose={() => setDeleting(null)}
           onConfirm={async () => {
             await remove(deleting.id)
+            chats.forgetDocument(deleting.id)
             if (deleting.id === activeId) openDoc(null)
           }}
         />

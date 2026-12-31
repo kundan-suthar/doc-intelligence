@@ -33,6 +33,7 @@ export interface ChatMessage {
 export interface Conversation {
   id: string
   title: string
+  documentId: string
 }
 
 export type ChatEvent =

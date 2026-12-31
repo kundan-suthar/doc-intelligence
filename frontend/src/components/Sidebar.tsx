@@ -1,5 +1,5 @@
-import { CircleAlert, FileText, LoaderCircle, Trash2 } from 'lucide-react'
-import type { Doc } from '../lib/types'
+import { CircleAlert, FileText, LoaderCircle, MessageSquare, Trash2 } from 'lucide-react'
+import type { Conversation, Doc } from '../lib/types'
 import { isPreparing } from '../useDocuments'
 
 interface Props {
@@ -7,6 +7,11 @@ interface Props {
   docs: Doc[] | null
   error: string | null
   activeId: string | null
+  chats: Conversation[] | null
+  chatsError: string | null
+  activeChatId: string | null
+  onRetryChats: () => void
+  onOpenChat: (chat: Conversation) => void
   onRetry: () => void
   onOpen: (id: string) => void
   onDelete: (doc: Doc) => void
@@ -20,62 +25,99 @@ function DocIcon({ doc }: { doc: Doc }) {
   return <FileText size={16} aria-hidden />
 }
 
-export function Sidebar(props: Props) {
-  let content
-  if (!props.signedIn) {
-    content = (
-      <div className="sidebar-note">
-        <p>Sign in to keep your PDFs in one place.</p>
-        <button type="button" className="button" onClick={props.onSignIn}>
-          Sign in
-        </button>
-      </div>
-    )
-  } else if (props.error) {
-    content = (
-      <div className="sidebar-note">
-        <p>{props.error}</p>
-        <button type="button" className="button" onClick={props.onRetry}>
-          Try again
-        </button>
-      </div>
-    )
-  } else if (!props.docs) {
-    content = <p className="sidebar-note">Loading…</p>
-  } else if (props.docs.length === 0) {
-    content = <p className="sidebar-note">PDFs you upload will appear here.</p>
-  } else {
-    content = (
-      <ul>
-        {props.docs.map((doc) => (
-          <li key={doc.id} data-active={doc.id === props.activeId || undefined}>
-            <button
-              type="button"
-              className="doc-link"
-              aria-current={doc.id === props.activeId ? 'page' : undefined}
-              title={doc.name}
-              onClick={() => props.onOpen(doc.id)}
-            >
-              <DocIcon doc={doc} />
-              <span>{doc.name}</span>
-            </button>
-            <button
-              type="button"
-              className="icon-button"
-              aria-label={`Delete ${doc.name}`}
-              onClick={() => props.onDelete(doc)}
-            >
-              <Trash2 size={15} />
-            </button>
-          </li>
-        ))}
-      </ul>
-    )
-  }
+function LoadError({ message, onRetry }: { message: string; onRetry: () => void }) {
   return (
-    <nav className="sidebar" aria-label="Your PDFs">
-      <h2>Your PDFs</h2>
-      {content}
+    <div className="sidebar-note">
+      <p>{message}</p>
+      <button type="button" className="button" onClick={onRetry}>
+        Try again
+      </button>
+    </div>
+  )
+}
+
+function Chats({ docs, chats, chatsError, activeChatId, onRetryChats, onOpenChat }: Props) {
+  if (chatsError && !chats) return <LoadError message={chatsError} onRetry={onRetryChats} />
+  if (!chats) return <p className="sidebar-note">Loading…</p>
+  if (chats.length === 0)
+    return <p className="sidebar-note">Questions you ask about a PDF will appear here.</p>
+  return (
+    <ul>
+      {chats.map((chat) => (
+        <li key={chat.id} data-active={chat.id === activeChatId || undefined}>
+          <button
+            type="button"
+            className="doc-link"
+            aria-current={chat.id === activeChatId ? 'page' : undefined}
+            title={chat.title}
+            onClick={() => onOpenChat(chat)}
+          >
+            <MessageSquare size={16} aria-hidden />
+            <span>
+              {chat.title}
+              <small>{docs?.find((doc) => doc.id === chat.documentId)?.name}</small>
+            </span>
+          </button>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+function Docs({ docs, error, activeId, onRetry, onOpen, onDelete }: Props) {
+  if (error) return <LoadError message={error} onRetry={onRetry} />
+  if (!docs) return <p className="sidebar-note">Loading…</p>
+  if (docs.length === 0) return <p className="sidebar-note">PDFs you upload will appear here.</p>
+  return (
+    <ul>
+      {docs.map((doc) => (
+        <li key={doc.id} data-active={doc.id === activeId || undefined}>
+          <button
+            type="button"
+            className="doc-link"
+            aria-current={doc.id === activeId ? 'true' : undefined}
+            title={doc.name}
+            onClick={() => onOpen(doc.id)}
+          >
+            <DocIcon doc={doc} />
+            <span>{doc.name}</span>
+          </button>
+          <button
+            type="button"
+            className="icon-button"
+            aria-label={`Delete ${doc.name}`}
+            onClick={() => onDelete(doc)}
+          >
+            <Trash2 size={15} />
+          </button>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+export function Sidebar(props: Props) {
+  if (!props.signedIn)
+    return (
+      <nav className="sidebar" aria-label="Chats and PDFs">
+        <div className="sidebar-note">
+          <p>Sign in to keep your PDFs and chats in one place.</p>
+          <button type="button" className="button" onClick={props.onSignIn}>
+            Sign in
+          </button>
+        </div>
+      </nav>
+    )
+  return (
+    <nav className="sidebar" aria-label="Chats and PDFs">
+      <section aria-labelledby="past-chats">
+        <h2 id="past-chats">Past chats</h2>
+        <Chats {...props} />
+      </section>
+      <section aria-labelledby="your-pdfs">
+        <h2 id="your-pdfs">Your PDFs</h2>
+        <Docs {...props} />
+      </section>
     </nav>
   )
 }

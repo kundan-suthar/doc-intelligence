@@ -1,17 +1,28 @@
-import { useState } from 'react'
-import type { Doc } from '../lib/types'
+import { useEffect, useState } from 'react'
+import type { Conversation, Doc } from '../lib/types'
 import { isPreparing } from '../useDocuments'
 import { ChatPanel } from './ChatPanel'
 import { PdfViewer, type PageTarget } from './PdfViewer'
 
 interface Props {
   doc: Doc
+  /** The chat to show, or null for a new one. */
+  chatId: string | null
+  chatTitle: string | undefined
+  /** Whether the document's latest chat is still being looked up. */
+  findingChat: boolean
+  onNewChat: () => void
+  onChatStarted: (chat: Conversation, stillOpen: boolean) => void
+  onChatChanged: () => void
   onDelete: () => void
 }
 
-export function Workspace({ doc, onDelete }: Props) {
+export function Workspace({ doc, findingChat, onDelete, ...chat }: Props) {
   const [target, setTarget] = useState<PageTarget>({ page: 1, jump: 0 })
   const [pane, setPane] = useState<'chat' | 'pdf'>('chat')
+
+  // On a phone, choosing a chat should also bring it into view.
+  useEffect(() => setPane('chat'), [chat.chatId])
 
   let panel
   if (doc.status === 'failed') {
@@ -42,10 +53,17 @@ export function Workspace({ doc, onDelete }: Props) {
         </p>
       </div>
     )
+  } else if (findingChat) {
+    panel = (
+      <div className="chat-state" role="status">
+        <p className="muted">Loading chat…</p>
+      </div>
+    )
   } else {
     panel = (
       <ChatPanel
         doc={doc}
+        {...chat}
         onOpenCitation={({ page, text }) => {
           if (page === null) return
           setTarget((current) => ({ page, text, jump: current.jump + 1 }))

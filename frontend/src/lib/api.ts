@@ -112,15 +112,27 @@ export async function uploadPdf(file: File): Promise<string> {
 
 export const deleteDocument = (id: string) => request(`/documents/${id}`, { method: 'DELETE' })
 
-export const startConversation = (documentId: string, title: string) =>
-  json<Conversation>(
-    '/chat/start',
-    postJson({ document_id: documentId, title: title.slice(0, MAX_TITLE_LENGTH) }),
-  )
+interface SavedConversation {
+  id: string
+  title: string | null
+}
 
-/** Past conversations about a document, latest first. */
-export const listConversations = (documentId: string) =>
-  json<Conversation[]>(`/chat/conversations?document_id=${documentId}`)
+const toConversation = (saved: SavedConversation, documentId: string): Conversation => ({
+  id: saved.id,
+  title: saved.title ?? 'Untitled chat',
+  documentId,
+})
+
+export async function startConversation(documentId: string, title: string) {
+  const body = { document_id: documentId, title: title.slice(0, MAX_TITLE_LENGTH) }
+  return toConversation(await json<SavedConversation>('/chat/start', postJson(body)), documentId)
+}
+
+/** All the user's past conversations, latest first. */
+export async function listConversations(): Promise<Conversation[]> {
+  const items = await json<(SavedConversation & { document_id: string })[]>('/chat/conversations')
+  return items.map((item) => toConversation(item, item.document_id))
+}
 
 export interface SavedMessage {
   id: string

@@ -8,12 +8,24 @@ const MAX_QUESTION_LENGTH = 4000
 
 interface Props {
   doc: Doc
+  chatId: string | null
+  chatTitle: string | undefined
+  onNewChat: () => void
+  /** Called with whether the new chat is still the one on screen. */
+  onChatStarted: (chat: Conversation, stillOpen: boolean) => void
+  onChatChanged: () => void
   onOpenCitation: (citation: Citation) => void
 }
 
-export function ChatPanel({ doc, onOpenCitation }: Props) {
-  const [conversations, setConversations] = useState<Conversation[]>([])
-  const [conversationId, setConversationId] = useState<string | null>(null)
+export function ChatPanel({
+  doc,
+  chatId,
+  chatTitle,
+  onNewChat,
+  onChatStarted,
+  onChatChanged,
+  onOpenCitation,
+}: Props) {
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -27,37 +39,43 @@ export function ChatPanel({ doc, onOpenCitation }: Props) {
   /** Counts loads, so a slow reply can't overwrite a newer choice. */
   const latestLoad = useRef(0)
 
-  /** Show one conversation, or the latest one when no id is given. */
-  const open = useCallback(
-    async (id?: string) => {
-      const load = ++latestLoad.current
-      setLoading(true)
-      setLoadError(null)
-      try {
-        const list = await api.listConversations(doc.id)
-        const chosen = id ?? list[0]?.id ?? null
-        const loaded = chosen ? await api.listMessages(chosen) : []
-        if (load !== latestLoad.current) return
-        followAnswer.current = true
-        setConversations(list)
-        setConversationId(chosen)
-        setMessages(loaded)
-      } catch (cause) {
-        if (load === latestLoad.current) setLoadError((cause as Error).message)
-      } finally {
-        if (load === latestLoad.current) setLoading(false)
-      }
-    },
-    [doc.id],
-  )
+  /** The chat on screen: null for a new one, undefined before the first load. */
+  const shown = useRef<string | null | undefined>(undefined)
 
-  useEffect(() => {
-    void open()
-    return () => {
-      latestLoad.current++
-      active.current?.abort()
+  const load = useCallback(async (id: string | null) => {
+    const current = ++latestLoad.current
+    shown.current = id
+    active.current?.abort()
+    active.current = null
+    setRunning(null)
+    setMessages([])
+    setLoadError(null)
+    setLoading(id !== null)
+    if (id === null) return
+    try {
+      const loaded = await api.listMessages(id)
+      if (current !== latestLoad.current) return
+      followAnswer.current = true
+      setMessages(loaded)
+    } catch (cause) {
+      if (current === latestLoad.current) setLoadError((cause as Error).message)
+    } finally {
+      if (current === latestLoad.current) setLoading(false)
     }
-  }, [open])
+  }, [])
+
+  // A chat started here is already on screen when its id arrives.
+  useEffect(() => {
+    if (chatId !== shown.current) void load(chatId)
+  }, [chatId, load])
+  useEffect(
+    () => () => {
+      latestLoad.current++
+      shown.current = undefined
+      active.current?.abort()
+    },
+    [],
+  )
   useEffect(() => {
     if (followAnswer.current) scroller.current!.scrollTop = scroller.current!.scrollHeight
   }, [messages])
@@ -91,17 +109,18 @@ export function ChatPanel({ doc, onOpenCitation }: Props) {
     ])
 
     try {
-      let chatId = conversationId
-      if (!chatId) {
+      let askedIn = shown.current
+      if (!askedIn) {
         const started = await api.startConversation(doc.id, query)
-        chatId = started.id
-        setConversations((current) => [started, ...current])
-        setConversationId(chatId)
+        askedIn = started.id
+        const stillOpen = active.current === controller
+        if (stillOpen) shown.current = askedIn
+        onChatStarted(started, stillOpen)
       }
       controller.signal.throwIfAborted()
 
       let finished = false
-      for await (const event of api.converse(chatId, query, controller.signal)) {
+      for await (const event of api.converse(askedIn, query, controller.signal)) {
         if (event.type === 'token') {
           updateAnswer(answerId, (message) => ({ text: message.text + event.delta }))
         } else if (event.type === 'citation') {
@@ -130,15 +149,19 @@ export function ChatPanel({ doc, onOpenCitation }: Props) {
         updateAnswer(answerId, () => ({ state: 'stopped', note: 'You stopped this answer.' }))
       } else {
         const missing = cause instanceof api.ApiError && cause.status === 404
-        if (missing) setConversationId(null)
+        if (missing) shown.current = null
         const note = missing
           ? 'The server no longer has this chat. Ask again to start a new one.'
           : (cause as Error).message
         updateAnswer(answerId, () => ({ state: 'error', note }))
       }
     } finally {
-      active.current = null
-      setRunning(null)
+      // Another chat may have been opened, and even asked something, meanwhile.
+      if (active.current === controller) {
+        active.current = null
+        setRunning(null)
+      }
+      onChatChanged()
     }
   }
 
@@ -154,32 +177,15 @@ export function ChatPanel({ doc, onOpenCitation }: Props) {
   return (
     <>
       <header>
-        <h2>Chat</h2>
-        {conversations.length > 0 && (
-          <select
-            aria-label="Past chats"
-            value={conversationId ?? ''}
-            disabled={running !== null}
-            onChange={(event) => void open(event.target.value)}
-          >
-            {!conversationId && <option value="">New chat</option>}
-            {conversations.map((conversation) => (
-              <option key={conversation.id} value={conversation.id}>
-                {conversation.title}
-              </option>
-            ))}
-          </select>
-        )}
+        <h2 title={chatTitle}>{chatTitle ?? 'New chat'}</h2>
         <button
           type="button"
           className="button small"
-          disabled={messages.length === 0 || running !== null}
+          disabled={chatId === null && messages.length === 0}
           onClick={() => {
-            latestLoad.current++
-            setLoading(false)
-            setLoadError(null)
-            setConversationId(null)
-            setMessages([])
+            // After a failed start there is no chat to leave, only messages.
+            if (chatId === null) void load(null)
+            else onNewChat()
             composer.current!.focus()
           }}
         >
@@ -206,7 +212,7 @@ export function ChatPanel({ doc, onOpenCitation }: Props) {
             <button
               type="button"
               className="button small"
-              onClick={() => void open(conversationId ?? undefined)}
+              onClick={() => void load(chatId)}
             >
               Try again
             </button>

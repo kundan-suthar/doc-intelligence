@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.features.chat.model import (
@@ -11,7 +11,7 @@ from app.features.chat.model import (
     MessageRole,
     MessageStatus,
 )
-from app.features.chat.retrieval.types import RetrievalCandidate
+from app.features.chat.retrieval.types import RetrievalCandidate, RetrievedChunk
 from app.features.documents.models import (
     Document,
     DocumentChunk,
@@ -197,6 +197,66 @@ async def get_recent_conversation_messages(
     )
     result = await session.execute(statement)
     return list(reversed(result.scalars().all()))
+
+
+async def get_documents_size(
+    *,
+    document_ids: list[UUID],
+    user_id: UUID,
+    session: AsyncSession,
+) -> tuple[int, int]:
+    """Return how many chunks the user's documents have, and their total characters."""
+    chunk_count, characters = (
+        await session.execute(
+            select(
+                func.count(DocumentChunk.id),
+                func.coalesce(func.sum(func.length(DocumentChunk.content)), 0),
+            )
+            .join(Document, Document.id == DocumentChunk.document_id)
+            .where(
+                DocumentChunk.document_id.in_(document_ids),
+                Document.user_id == user_id,
+            )
+        )
+    ).one()
+    return chunk_count, characters
+
+
+async def get_all_chunks(
+    *,
+    document_ids: list[UUID],
+    user_id: UUID,
+    session: AsyncSession,
+) -> list[RetrievedChunk]:
+    """Return every chunk of the user's documents, in reading order."""
+    rows = await session.execute(
+        select(
+            DocumentChunk.id,
+            DocumentChunk.document_id,
+            DocumentChunk.page_number,
+            DocumentChunk.content,
+            DocumentChunk.chunk_metadata,
+            Document.title,
+        )
+        .join(Document, Document.id == DocumentChunk.document_id)
+        .where(
+            DocumentChunk.document_id.in_(document_ids),
+            Document.user_id == user_id,
+        )
+        .order_by(DocumentChunk.document_id, DocumentChunk.chunk_index)
+    )
+    return [
+        RetrievedChunk(
+            chunk_id=row.id,
+            document_id=row.document_id,
+            page_number=row.page_number,
+            content=row.content,
+            metadata=dict(row.chunk_metadata or {}),
+            document_title=row.title,
+            relevance_score=1.0,
+        )
+        for row in rows
+    ]
 
 
 async def search_relevant_chunks(

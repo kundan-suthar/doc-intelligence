@@ -66,6 +66,11 @@ _KEYWORD_STOP_WORDS = {
     "document",
 }
 
+# What each chunk adds to the prompt besides its text: source ID, title, page.
+_CHUNK_OVERHEAD_CHARS = 200
+# The rest of the budget is for the instructions, question and conversation.
+_WHOLE_DOCUMENT_BUDGET_SHARE = 0.6
+
 RATE_LIMIT_ERROR_CODES = {
     "ProvisionedThroughputExceededException",
     "ServiceQuotaExceededException",
@@ -99,7 +104,11 @@ async def retrieve_document_context(
     top_k: int | None = None,
     relevance_threshold: float | None = None,
 ) -> list[RetrievedChunk]:
-    """Retrieve relevant chunks only from documents linked to an owned conversation."""
+    """Return the evidence for a question from an owned conversation's documents.
+
+    Short documents are returned whole: an answer often depends on passages that
+    don't resemble the question. Longer ones are searched.
+    """
     result_limit = settings.RETRIEVAL_TOP_K if top_k is None else top_k
     minimum_relevance = (
         settings.RETRIEVAL_RELEVANCE_THRESHOLD
@@ -118,6 +127,13 @@ async def retrieve_document_context(
         user_id=user_id,
         session=session,
     )
+    if await _fits_in_prompt(document_ids, user_id, session):
+        return await repository.get_all_chunks(
+            document_ids=document_ids,
+            user_id=user_id,
+            session=session,
+        )
+
     query_embedding = await _embed_query(query)
 
     candidates = await repository.search_relevant_chunks(
@@ -159,6 +175,26 @@ async def retrieve_document_context(
 
     results.sort(key=lambda result: (-result.relevance_score, str(result.chunk_id)))
     return results[:result_limit]
+
+
+async def _fits_in_prompt(
+    document_ids: list[UUID],
+    user_id: UUID,
+    session: AsyncSession,
+) -> bool:
+    max_tokens = min(
+        settings.WHOLE_DOCUMENT_MAX_TOKENS,
+        settings.PROMPT_TOKEN_BUDGET * _WHOLE_DOCUMENT_BUDGET_SHARE,
+    )
+    if max_tokens <= 0:
+        return False
+    chunk_count, characters = await repository.get_documents_size(
+        document_ids=document_ids,
+        user_id=user_id,
+        session=session,
+    )
+    characters += chunk_count * _CHUNK_OVERHEAD_CHARS
+    return chunk_count > 0 and characters <= max_tokens * settings.PROMPT_CHARS_PER_TOKEN
 
 
 def _keyword_terms(query: str) -> list[str]:

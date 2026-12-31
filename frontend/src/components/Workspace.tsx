@@ -30,8 +30,9 @@ export function Workspace({ doc, findingChat, onDelete, ...chat }: Props) {
       <div className="chat-state">
         <h2>This PDF couldn’t be read</h2>
         <p className="muted">
-          It may be damaged, have no readable text, or have too many scanned pages. Delete it, then
-          upload it again or try another file.
+          If it’s a long PDF, the AI service may have been busy: upload the same file again to
+          continue where it stopped. Otherwise it may be damaged, have no readable text, or have too
+          many scanned pages.
         </p>
         <button type="button" className="button danger" onClick={onDelete}>
           Delete PDF
